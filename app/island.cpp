@@ -2634,7 +2634,7 @@ bool EqualsNoCase(std::wstring_view a, std::wstring_view b) {
     return true;
 }
 std::wstring GetStringSettingCopy(PCWSTR name) {
-    PCWSTR value = AppSettingGetString(name);
+    PWSTR value = AppSettingGetString(name);
     std::wstring result = value ? value : L"";
     AppSettingFreeString(value);
     return result;

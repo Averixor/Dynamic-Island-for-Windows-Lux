@@ -595,29 +595,35 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
 
   if (!AcquireSingleInstance(g_app)) {
     if (options.smokeTest || options.testJson) {
-      LUX_LOGE(L"smoke/test-json: another instance holds the session mutex — abort");
-      LuxLogShutdown();
-      return static_cast<int>(LuxExitCode::InitFailure);
-    }
-    const CopyDataCommand cmd =
-        options.openSettings ? CopyDataCommand::OpenSettings : CopyDataCommand::ShowIsland;
-    // If the peer exited mid-wait (e.g. smoke), Notify fails — retry mutex and become primary.
-    if (NotifyRunningInstance(cmd)) {
-      LuxLogShutdown();
-      return static_cast<int>(LuxExitCode::Ok);
-    }
-    LUX_LOGW(L"Peer gone during handoff; retrying as primary instance");
-    if (!AcquireSingleInstance(g_app)) {
-      MessageBoxW(nullptr,
-                  L"Dynamic Island Lux is already running, but it did not respond.\n"
-                  L"Use the tray icon of the running copy, or end that process and start again.",
-                  L"Dynamic Island Lux", MB_OK | MB_ICONWARNING);
-      LuxLogShutdown();
-      return static_cast<int>(LuxExitCode::InitFailure);
-    }
-    // Keep options.openSettings — after host HWND is up we still Post WM_APP_OPEN_SETTINGS.
-    if (options.openSettings) {
-      LUX_LOGI(L"--settings: became primary after peer exit; will open dialog");
+      // CI/dev sessions may briefly hold the mutex (old download, previous smoke). Retry once.
+      LUX_LOGW(L"smoke/test-json: mutex busy — waiting 2s and retrying once");
+      Sleep(2000);
+      if (!AcquireSingleInstance(g_app)) {
+        LUX_LOGE(L"smoke/test-json: another instance holds the session mutex — abort");
+        LuxLogShutdown();
+        return static_cast<int>(LuxExitCode::InitFailure);
+      }
+    } else {
+      const CopyDataCommand cmd =
+          options.openSettings ? CopyDataCommand::OpenSettings : CopyDataCommand::ShowIsland;
+      // If the peer exited mid-wait (e.g. smoke), Notify fails — retry mutex and become primary.
+      if (NotifyRunningInstance(cmd)) {
+        LuxLogShutdown();
+        return static_cast<int>(LuxExitCode::Ok);
+      }
+      LUX_LOGW(L"Peer gone during handoff; retrying as primary instance");
+      if (!AcquireSingleInstance(g_app)) {
+        MessageBoxW(nullptr,
+                    L"Dynamic Island Lux is already running, but it did not respond.\n"
+                    L"Use the tray icon of the running copy, or end that process and start again.",
+                    L"Dynamic Island Lux", MB_OK | MB_ICONWARNING);
+        LuxLogShutdown();
+        return static_cast<int>(LuxExitCode::InitFailure);
+      }
+      // Keep options.openSettings — after host HWND is up we still Post WM_APP_OPEN_SETTINGS.
+      if (options.openSettings) {
+        LUX_LOGI(L"--settings: became primary after peer exit; will open dialog");
+      }
     }
   }
 

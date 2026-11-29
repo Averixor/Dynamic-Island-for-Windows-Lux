@@ -112,6 +112,8 @@ bool DecodeUtf8(const std::string& text, size_t* index, uint32_t* codePoint) {
   return true;
 }
 
+// Case-fold covers Latin-1 + Cyrillic blocks used by Like/Dislike UI labels.
+// Does not expand İ→i, ß→ss, Turkish I/ı, or Greek; add phrases explicitly if needed.
 uint32_t FoldCodePoint(uint32_t codePoint) {
   if (codePoint >= 'A' && codePoint <= 'Z') {
     return codePoint - 'A' + 'a';

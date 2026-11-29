@@ -46,7 +46,8 @@ constexpr UINT kMoveNoPaint = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW;
 constexpr UINT kSliderSetRange = WM_USER + 40;
 constexpr UINT kSliderSetPos = WM_USER + 41;
 constexpr UINT kSliderGetPos = WM_USER + 42;
-constexpr WORD kSliderChanged = 0x0401;
+// Custom notification: kSliderSetRange (WM_USER+40) - 39 → 0x0401.
+constexpr WORD kSliderChanged = static_cast<WORD>(kSliderSetRange - 39);
 
 constexpr int kDlgClientW = 840;
 constexpr int kDlgClientH = 620;
@@ -1638,7 +1639,7 @@ int MatchRelevance(const wchar_t* haystack, const wchar_t* needle) {
     return 900;
   }
   if (start == 0) {
-    return static_cast<int>(start);
+    return 0;
   }
   if (start > 0) {
     const wchar_t prev = haystack[start - 1];
@@ -3031,6 +3032,8 @@ void SubclassEdit(HWND hwnd) {
 
 void SubclassCombo(HWND hwnd) {
   if (hwnd) {
+    // Owner-draw closed band via PaintCombo; strip visual styles on the combo itself.
+    SetWindowTheme(hwnd, L"", L"");
     SetWindowSubclass(hwnd, ComboThemeProc, kSubCombo, 0);
   }
 }

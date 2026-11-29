@@ -134,7 +134,7 @@ void LuxLog(LuxLogLevel level, const wchar_t* fmt, ...) {
   wchar_t body[2048] = {};
   va_list args;
   va_start(args, fmt);
-  _vsnwprintf_s(body, _TRUNCATE, fmt, args);
+  _vsnwprintf_s(body, ARRAYSIZE(body), _TRUNCATE, fmt, args);
   va_end(args);
 
   SYSTEMTIME st = {};

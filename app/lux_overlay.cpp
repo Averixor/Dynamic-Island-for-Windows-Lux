@@ -27,27 +27,57 @@ void DestroyScaffold(AppState& app) {
   g_scaffoldActive = false;
 }
 
+bool EnsureScaffoldTarget(AppState& app) {
+  if (g_rt) {
+    return true;
+  }
+  if (!g_d2d || !app.overlayHwnd) {
+    return false;
+  }
+  RECT rc = {};
+  GetClientRect(app.overlayHwnd, &rc);
+  const D2D1_SIZE_U size = D2D1::SizeU(static_cast<UINT32>(std::max(1L, rc.right - rc.left)),
+                                       static_cast<UINT32>(std::max(1L, rc.bottom - rc.top)));
+  const HRESULT hr = g_d2d->CreateHwndRenderTarget(
+      D2D1::RenderTargetProperties(
+          D2D1_RENDER_TARGET_TYPE_DEFAULT,
+          D2D1::PixelFormat(DXGI_FORMAT_UNKNOWN, D2D1_ALPHA_MODE_PREMULTIPLIED)),
+      D2D1::HwndRenderTargetProperties(app.overlayHwnd, size), g_rt.ReleaseAndGetAddressOf());
+  if (FAILED(hr)) {
+    LUX_LOGE(L"CreateHwndRenderTarget failed (0x%08lX)", static_cast<unsigned long>(hr));
+    g_rt.Reset();
+    return false;
+  }
+  return true;
+}
+
 void PaintPill(AppState& app) {
-  if (!g_rt) {
-    return;
-  }
-  g_rt->BeginDraw();
-  g_rt->Clear(D2D1::ColorF(0.05f, 0.05f, 0.07f, 0.92f));
-  ComPtr<ID2D1SolidColorBrush> brush;
-  if (SUCCEEDED(g_rt->CreateSolidColorBrush(D2D1::ColorF(0.30f, 0.79f, 0.94f, 1.0f), &brush))) {
-    const D2D1_SIZE_F size = g_rt->GetSize();
-    const float w = 220.0f;
-    const float h = 36.0f;
-    const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(
-        D2D1::RectF((size.width - w) * 0.5f, 24.0f, (size.width + w) * 0.5f, 24.0f + h), h * 0.5f,
-        h * 0.5f);
-    g_rt->FillRoundedRectangle(rr, brush.Get());
-  }
-  const HRESULT hr = g_rt->EndDraw();
-  InterlockedExchange(&app.lastFrameHr, static_cast<LONG>(hr));
-  if (SUCCEEDED(hr)) {
-    InterlockedIncrement(&app.renderedFrames);
-  } else if (hr == D2DERR_RECREATE_TARGET) {
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    if (!EnsureScaffoldTarget(app)) {
+      return;
+    }
+    g_rt->BeginDraw();
+    // HWND render targets ignore Clear alpha; scaffold uses near-black opaque fill.
+    g_rt->Clear(D2D1::ColorF(0.05f, 0.05f, 0.07f, 0.92f));
+    ComPtr<ID2D1SolidColorBrush> brush;
+    if (SUCCEEDED(g_rt->CreateSolidColorBrush(D2D1::ColorF(0.30f, 0.79f, 0.94f, 1.0f), &brush))) {
+      const D2D1_SIZE_F size = g_rt->GetSize();
+      const float w = 220.0f;
+      const float h = 36.0f;
+      const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(
+          D2D1::RectF((size.width - w) * 0.5f, 24.0f, (size.width + w) * 0.5f, 24.0f + h), h * 0.5f,
+          h * 0.5f);
+      g_rt->FillRoundedRectangle(rr, brush.Get());
+    }
+    const HRESULT hr = g_rt->EndDraw();
+    InterlockedExchange(&app.lastFrameHr, static_cast<LONG>(hr));
+    if (SUCCEEDED(hr)) {
+      InterlockedIncrement(&app.renderedFrames);
+      return;
+    }
+    if (hr != D2DERR_RECREATE_TARGET) {
+      return;
+    }
     g_rt.Reset();
   }
 }
@@ -56,13 +86,11 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
   switch (msg) {
   case WM_ERASEBKGND:
     return 1;
-  case WM_PAINT: {
-    PAINTSTRUCT ps = {};
-    BeginPaint(hwnd, &ps);
-    EndPaint(hwnd, &ps);
+  case WM_PAINT:
+    // ValidateRect always runs after PaintPill (including early returns) to avoid paint storms.
     PaintPill(GetApp());
+    ValidateRect(hwnd, nullptr);
     return 0;
-  }
   case WM_DPICHANGED: {
     const RECT* suggested = reinterpret_cast<RECT*>(lParam);
     if (suggested) {
@@ -109,8 +137,9 @@ bool CreateScaffoldPill(AppState& app) {
   }
 
   const int screenW = GetSystemMetrics(SM_CXSCREEN);
+  // Scaffold uses ID2D1HwndRenderTarget — omit WS_EX_NOREDIRECTIONBITMAP (DComp/ULW path).
   app.overlayHwnd = CreateWindowExW(
-      WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP, kOverlayClassName,
+      WS_EX_TOOLWINDOW | WS_EX_TOPMOST, kOverlayClassName,
       L"Dynamic Island Lux", WS_POPUP, (screenW - 480) / 2, 12, 480, 96, nullptr, nullptr,
       app.instance, nullptr);
   if (!app.overlayHwnd) {
@@ -125,17 +154,7 @@ bool CreateScaffoldPill(AppState& app) {
     return false;
   }
 
-  RECT rc = {};
-  GetClientRect(app.overlayHwnd, &rc);
-  const D2D1_SIZE_U size = D2D1::SizeU(static_cast<UINT32>(std::max(1L, rc.right - rc.left)),
-                                       static_cast<UINT32>(std::max(1L, rc.bottom - rc.top)));
-  hr = g_d2d->CreateHwndRenderTarget(
-      D2D1::RenderTargetProperties(
-          D2D1_RENDER_TARGET_TYPE_DEFAULT,
-          D2D1::PixelFormat(DXGI_FORMAT_UNKNOWN, D2D1_ALPHA_MODE_PREMULTIPLIED)),
-      D2D1::HwndRenderTargetProperties(app.overlayHwnd, size), g_rt.ReleaseAndGetAddressOf());
-  if (FAILED(hr)) {
-    LUX_LOGE(L"CreateHwndRenderTarget failed (0x%08lX)", static_cast<unsigned long>(hr));
+  if (!EnsureScaffoldTarget(app)) {
     DestroyScaffold(app);
     return false;
   }

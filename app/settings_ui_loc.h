@@ -5,6 +5,7 @@
 
 #include <windows.h>
 
+#include <cwchar>
 #include <string>
 
 // UI strings for the settings dialog. Independent of island.cpp localization.
@@ -42,6 +43,8 @@ enum class SettingsCard {
   General,
 };
 
+// NOTE: schema may list more languages than Lang supports; ResolveLang()
+// falls back to En for anything except uk/ru/auto.
 inline Lang ResolveLang() {
   std::wstring code = SettingsGetString(L"General.Language", L"uk");
   if (_wcsicmp(code.c_str(), L"auto") == 0) {
@@ -701,6 +704,78 @@ inline const wchar_t* EnumLabel(Lang lang, const SettingDef& def, size_t index) 
     }
     return Pick(lang, L"Balanced", L"Збалансований", L"Сбалансированный");
   }
+  if (wcscmp(def.key, L"Modules.ClockFormat") == 0) {
+    const wchar_t* v = def.enums[index].value;
+    if (_wcsicmp(v, L"system") == 0) {
+      return Pick(lang, L"System", L"Системний", L"Системный");
+    }
+    if (_wcsicmp(v, L"24h") == 0) {
+      return Pick(lang, L"24h (14:30)", L"24 год (14:30)", L"24 ч (14:30)");
+    }
+    if (_wcsicmp(v, L"24h-sec") == 0) {
+      return Pick(lang, L"24h + sec", L"24 год + сек", L"24 ч + сек");
+    }
+    if (_wcsicmp(v, L"24h-dot") == 0) {
+      return Pick(lang, L"24h dot (14.30)", L"24 год крапка (14.30)", L"24 ч точка (14.30)");
+    }
+    if (_wcsicmp(v, L"24h-compact") == 0) {
+      return Pick(lang, L"24h compact (1430)", L"24 год компакт (1430)", L"24 ч компакт (1430)");
+    }
+    if (_wcsicmp(v, L"12h") == 0) {
+      return Pick(lang, L"12h AM/PM", L"12 год AM/PM", L"12 ч AM/PM");
+    }
+    if (_wcsicmp(v, L"12h-sec") == 0) {
+      return Pick(lang, L"12h + sec", L"12 год + сек", L"12 ч + сек");
+    }
+    if (_wcsicmp(v, L"12h-no-ampm") == 0) {
+      return Pick(lang, L"12h no AM/PM", L"12 год без AM/PM", L"12 ч без AM/PM");
+    }
+    if (_wcsicmp(v, L"12h-dot") == 0) {
+      return Pick(lang, L"12h dot", L"12 год крапка", L"12 ч точка");
+    }
+    if (_wcsicmp(v, L"24h-leading") == 0) {
+      return Pick(lang, L"24h no leading zero", L"24 год без нуля", L"24 ч без нуля");
+    }
+    if (_wcsicmp(v, L"12h-pad") == 0) {
+      return Pick(lang, L"12h padded", L"12 год з нулем", L"12 ч с нулём");
+    }
+  }
+  if (wcscmp(def.key, L"Modules.DateFormat") == 0) {
+    const wchar_t* v = def.enums[index].value;
+    if (_wcsicmp(v, L"digits-md") == 0) {
+      return Pick(lang, L"31.10", L"31.10", L"31.10");
+    }
+    if (_wcsicmp(v, L"digits-mdy-short") == 0) {
+      return Pick(lang, L"31.10.26", L"31.10.26", L"31.10.26");
+    }
+    if (_wcsicmp(v, L"digits-mdy") == 0) {
+      return Pick(lang, L"31.10.2026", L"31.10.2026", L"31.10.2026");
+    }
+    if (_wcsicmp(v, L"digits-dmy-slash") == 0) {
+      return Pick(lang, L"31/10/2026", L"31/10/2026", L"31/10/2026");
+    }
+    if (_wcsicmp(v, L"digits-ymd") == 0) {
+      return Pick(lang, L"2026-10-31", L"2026-10-31", L"2026-10-31");
+    }
+    if (_wcsicmp(v, L"words-d-month") == 0) {
+      return Pick(lang, L"31 October", L"31 жовтня", L"31 октября");
+    }
+    if (_wcsicmp(v, L"words-d-month-year") == 0) {
+      return Pick(lang, L"31 October 2026", L"31 жовтня 2026", L"31 октября 2026");
+    }
+    if (_wcsicmp(v, L"words-d-mon") == 0) {
+      return Pick(lang, L"31 Oct", L"31 жовт", L"31 окт");
+    }
+    if (_wcsicmp(v, L"words-d-mon-year") == 0) {
+      return Pick(lang, L"31 Oct 2026", L"31 жовт 2026", L"31 окт 2026");
+    }
+    if (_wcsicmp(v, L"words-weekday-d-month") == 0) {
+      return Pick(lang, L"Friday, 31 October", L"П’ятниця, 31 жовтня", L"Пятница, 31 октября");
+    }
+    if (_wcsicmp(v, L"words-weekday-short") == 0) {
+      return Pick(lang, L"Fri, 31 Oct", L"Пт, 31 жовт", L"Пт, 31 окт");
+    }
+  }
   if (wcscmp(def.key, L"Appearance.ProgressStyle") == 0 ||
       wcscmp(def.key, L"Animations.AnimationStyle") == 0 ||
       wcscmp(def.key, L"Animations.AnimationSpeed") == 0 ||
@@ -878,12 +953,8 @@ inline const wchar_t* CardTitle(Lang lang, SettingsCard card) {
     return GroupTitle(lang, SettingGroup::Shortcuts);
   case SettingsCard::General:
     return GroupTitle(lang, SettingGroup::General);
-  default: {
-    const SettingsCard unhandled = card;
-    (void)unhandled;
-    return Pick(lang, L"Settings", L"Налаштування", L"Настройки");
   }
-  }
+  return Pick(lang, L"Settings", L"Налаштування", L"Настройки");
 }
 
 inline const wchar_t* PreviewTitle(Lang lang) {

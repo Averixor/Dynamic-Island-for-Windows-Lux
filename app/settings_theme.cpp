@@ -13,6 +13,23 @@
 #include <unordered_map>
 #include <utility>
 
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
+// Pre-20H1 builds used attribute 19 for the same immersive dark-mode switch.
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1
+#define DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 19
+#endif
+#ifndef DWMWA_BORDER_COLOR
+#define DWMWA_BORDER_COLOR 34
+#endif
+#ifndef DWMWA_CAPTION_COLOR
+#define DWMWA_CAPTION_COLOR 35
+#endif
+#ifndef DWMWA_TEXT_COLOR
+#define DWMWA_TEXT_COLOR 36
+#endif
+
 namespace {
 
 struct PresetColors {
@@ -98,6 +115,7 @@ COLORREF EnsureContrast(COLORREF foreground, COLORREF background, double minimum
     }
     best = mixed;
   }
+  // If the mix never reaches `minimum`, return the closest attempt rather than the original.
   return best;
 }
 
@@ -561,9 +579,9 @@ void ApplySettingsWindowChrome(HWND hwnd, const SettingsDialogPalette& palette) 
     return;
   }
   const BOOL dark = palette.dark ? TRUE : FALSE;
-  // 20 is DWMWA_USE_IMMERSIVE_DARK_MODE (20H1+). 19 is the 1809/1903 attribute.
-  if (FAILED(DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark)))) {
-    DwmSetWindowAttribute(hwnd, 19, &dark, sizeof(dark));
+  // 20H1+ uses DWMWA_USE_IMMERSIVE_DARK_MODE (20); 1809/1903 used attribute 19.
+  if (FAILED(DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark)))) {
+    DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1, &dark, sizeof(dark));
   }
   // Caption, caption text, and border colors are Win11 (build 22000+). Older
   // builds return E_INVALIDARG; the client area is still painted from the palette.
@@ -571,9 +589,9 @@ void ApplySettingsWindowChrome(HWND hwnd, const SettingsDialogPalette& palette) 
     const COLORREF caption = palette.caption;
     const COLORREF captionText = palette.captionText;
     const COLORREF border = palette.border;
-    DwmSetWindowAttribute(hwnd, 35, &caption, sizeof(caption));
-    DwmSetWindowAttribute(hwnd, 36, &captionText, sizeof(captionText));
-    DwmSetWindowAttribute(hwnd, 34, &border, sizeof(border));
+    DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
+    DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, &captionText, sizeof(captionText));
+    DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border, sizeof(border));
   }
   SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);

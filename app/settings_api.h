@@ -49,8 +49,8 @@ inline PWSTR AppSettingGetString(PCWSTR name) {
   return out;
 }
 
-inline void AppSettingFreeString(PCWSTR value) {
-  delete[] const_cast<PWSTR>(value);
+inline void AppSettingFreeString(PWSTR value) {
+  delete[] value;
 }
 
 inline int AppRuntimeGetInt(PCWSTR name, int defaultValue) {
@@ -99,7 +99,7 @@ inline void AppLog(PCWSTR fmt, ...) {
   wchar_t body[2048] = {};
   va_list args;
   va_start(args, fmt);
-  _vsnwprintf_s(body, _TRUNCATE, fmt ? fmt : L"", args);
+  _vsnwprintf_s(body, ARRAYSIZE(body), _TRUNCATE, fmt ? fmt : L"", args);
   va_end(args);
   LuxLog(LuxLogLevel::Info, L"%s", body);
 }
