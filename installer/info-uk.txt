@@ -1,0 +1,14 @@
+Dynamic Island for Windows Lux — встановлення
+
+• Встановлюється до %LOCALAPPDATA%\DynamicIslandLux\ (без прав адміністратора)
+• За бажанням: увімкніть «Запускати разом із Windows» на сторінці завдань або пізніше в Налаштуваннях
+• Після встановлення: значок у треї → правою кнопкою → Налаштування… / Показати острів
+
+Оновлення: якщо програму вже встановлено, майстер оновить її на місці й збереже ваші налаштування.
+
+Дані (з’являються після першого запуску):
+  %AppData%\DynamicIslandLux\settings.json
+  %AppData%\DynamicIslandLux\runtime.json
+  %LocalAppData%\DynamicIslandLux\logs\lux.log
+
+Мінімальна ОС: Windows 10 версії 1809 (збірка 17763)+; для acrylic рекомендовано Windows 11.

@@ -1,17 +1,19 @@
-# Dynamic Island for Windows Lux — v1.0.11
+# Dynamic Island for Windows Lux — v1.2.0
 
 Windows application release.
 
-- **Tag:** `v1.0.11`
-- **Date:** 2026-11-21
+- **Tag:** `v1.2.0`
+- **Date:** 2026-11-29
 
 The git tag is the source of truth for the release commit. Do not paste a commit hash here — editing the notes after the tag moves HEAD off the tag.
 
-## Highlights since v1.0.10
+## Highlights since v1.0.11
 
-- Removed theme aura (glow / rays / rings / orbit), cover-spin on the pill, and wavy / squiggle progress styles
-- Polished Ukrainian and Russian settings labels (volume step, Direct Composition, privacy dots, backdrop materials, Bluetooth, and related strings)
-- clangd / VS Code indexing for `.h` headers as C++; editor word wrap enabled in the workspace
+- Installer can update an existing install in place (same AppId): keeps settings, closes the running app, shorter update wizard
+- Installer UI localized for English / Українська / Русский (tasks, Settings shortcut, info-before pages, update copy)
+- First install writes `General.Language` from the wizard language; upgrades do not overwrite it
+- Settings language list labels follow the UI language
+- Fixed swapped / wrong island strings (Polish/German “No result found”, Korean Bluetooth)
 
 ## Origin
 
@@ -44,7 +46,7 @@ See `app/README.md` → **Known limitations**.
 
 ## Attachments (GitHub Release)
 
-- `DynamicIslandLux-Setup-1.0.11.exe` (Inno Setup, per-user, no admin)
+- `DynamicIslandLux-Setup-1.2.0.exe` (Inno Setup, per-user, no admin; supports in-place update)
 - `Dynamic Island Lux.exe` (portable Release x64, `/MT`)
 - `LICENSE`
 - `NOTICE`
@@ -63,4 +65,4 @@ app\build.bat
 scripts\make-release-assets.bat
 ```
 
-Verify Properties → Details on the exe shows **File version 1.0.11**, CompanyName Dynamic Island Lux, ProductName Dynamic Island for Windows Lux.
+Verify Properties → Details on the exe shows **File version 1.2.0**, CompanyName Dynamic Island Lux, ProductName Dynamic Island for Windows Lux.

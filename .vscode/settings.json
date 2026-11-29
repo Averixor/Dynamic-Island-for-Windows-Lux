@@ -10,9 +10,14 @@
     "CMakeLists.txt": "cmake",
     "*.cmake": "cmake",
     ".clang-format": "yaml",
+    ".clangd": "yaml",
     "LICENSE": "plaintext",
     "INSTALL.txt": "plaintext",
     "**/.clangd-support/**": "cpp"
+  },
+  "yaml.schemas": {
+    "https://json.schemastore.org/clangd.json": ".__clangd_schema_disabled__",
+    ".vscode/clangd.schema.json": ".clangd"
   },
   "markdownlint.configFile": ".markdownlint-cli2.jsonc",
   "markdownlint.lintWorkspaceGlobs": [
@@ -88,8 +93,6 @@
     "editor.wordWrap": "on"
   },
   "cmake.sourceDirectory": "D:/Projects/Dynamic-Island-for-Windows-Lux-main/app",
-  "C_Cpp.intelliSenseEngine": "disabled",
-  "C_Cpp.errorSquiggles": "disabled",
   "clangd.onConfigChanged": "restart",
   "clangd.arguments": [
     "--header-insertion=never",

@@ -746,7 +746,58 @@ inline const wchar_t* EnumLabel(Lang lang, const SettingDef& def, size_t index) 
       return Pick(lang, L"Sunday", L"Неділя", L"Воскресенье");
     }
   }
-  // Language / modifiers: keep schema labels (endonyms / chord names).
+  if (wcscmp(def.key, L"General.Language") == 0) {
+    const wchar_t* v = def.enums[index].value;
+    if (_wcsicmp(v, L"uk") == 0) {
+      return Pick(lang, L"Ukrainian", L"Українська", L"Украинский");
+    }
+    if (_wcsicmp(v, L"en") == 0) {
+      return Pick(lang, L"English", L"Англійська", L"Английский");
+    }
+    if (_wcsicmp(v, L"fr") == 0) {
+      return Pick(lang, L"French", L"Французька", L"Французский");
+    }
+    if (_wcsicmp(v, L"it") == 0) {
+      return Pick(lang, L"Italian", L"Італійська", L"Итальянский");
+    }
+    if (_wcsicmp(v, L"tr") == 0) {
+      return Pick(lang, L"Turkish", L"Турецька", L"Турецкий");
+    }
+    if (_wcsicmp(v, L"zh") == 0) {
+      return Pick(lang, L"Chinese", L"Китайська", L"Китайский");
+    }
+    if (_wcsicmp(v, L"pl") == 0) {
+      return Pick(lang, L"Polish", L"Польська", L"Польский");
+    }
+    if (_wcsicmp(v, L"de") == 0) {
+      return Pick(lang, L"German", L"Німецька", L"Немецкий");
+    }
+    if (_wcsicmp(v, L"ja") == 0) {
+      return Pick(lang, L"Japanese", L"Японська", L"Японский");
+    }
+    if (_wcsicmp(v, L"ko") == 0) {
+      return Pick(lang, L"Korean", L"Корейська", L"Корейский");
+    }
+    if (_wcsicmp(v, L"es") == 0) {
+      return Pick(lang, L"Spanish", L"Іспанська", L"Испанский");
+    }
+    if (_wcsicmp(v, L"hi") == 0) {
+      return Pick(lang, L"Hindi", L"Гінді", L"Хинди");
+    }
+    if (_wcsicmp(v, L"pt") == 0) {
+      return Pick(lang, L"Portuguese", L"Португальська", L"Португальский");
+    }
+    if (_wcsicmp(v, L"id") == 0) {
+      return Pick(lang, L"Indonesian", L"Індонезійська", L"Индонезийский");
+    }
+    if (_wcsicmp(v, L"ru") == 0) {
+      return Pick(lang, L"Russian", L"Російська", L"Русский");
+    }
+    if (_wcsicmp(v, L"auto") == 0) {
+      return Pick(lang, L"Auto", L"Авто", L"Авто");
+    }
+  }
+  // Modifiers / theme presets: keep schema labels (chord names, proper nouns).
   return def.enums[index].label;
 }
 
@@ -781,7 +832,7 @@ inline const wchar_t* CardTitle(Lang lang, SettingsCard card) {
   case SettingsCard::Monitor:
     return Pick(lang, L"System monitor", L"Системний монітор", L"Системный монитор");
   case SettingsCard::Bluetooth:
-    return Pick(lang, L"Bluetooth", L"Блютуз", L"Блютуз");
+    return Pick(lang, L"Bluetooth", L"Bluetooth", L"Bluetooth");
   case SettingsCard::DoNotDisturb:
     return Pick(lang, L"Do not disturb", L"Не турбувати", L"Не беспокоить");
   case SettingsCard::FocusTimer:

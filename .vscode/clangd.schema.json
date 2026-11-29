@@ -1,0 +1,96 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://local.schema/clangd.json",
+  "title": "clangd config (local)",
+  "description": "Local .clangd schema. SchemaStore uses oneOf for CompilationDatabase so values like None/Ancestors match both a path and the enum; this copy uses a plain string instead.",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "If": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "PathMatch": {
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "uniqueItems": true
+            }
+          ]
+        },
+        "PathExclude": {
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "uniqueItems": true
+            }
+          ]
+        }
+      }
+    },
+    "CompileFlags": {
+      "title": "compilation flags",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "Add": {
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "uniqueItems": true
+            }
+          ]
+        },
+        "Remove": {
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "uniqueItems": true
+            }
+          ]
+        },
+        "CompilationDatabase": {
+          "description": "Directory for compile_commands.json, or Ancestors/None. Plain string avoids SchemaStore oneOf false positives.",
+          "type": "string",
+          "minLength": 1
+        },
+        "Compiler": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "Diagnostics": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "Index": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "Hover": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "InlayHints": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "Style": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "Completion": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  }
+}

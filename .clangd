@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=./.vscode/clangd.schema.json
 # Project-wide indexing flags (MSVC build stays C++17; clangd uses C++20 for
 # coroutine feature macros so C++/WinRT does not pull <experimental/coroutine>).
 CompileFlags:
@@ -26,6 +27,7 @@ Diagnostics:
     - drv_argument_not_allowed_with
 
 ---
+# yaml-language-server: $schema=./.vscode/clangd.schema.json
 # Headers must not inherit compile_flags.txt as a C TU. Ignore the CDB and
 # supply a self-contained C++-header command with -x before -std.
 If:
@@ -50,6 +52,7 @@ CompileFlags:
     - -I.clangd-support
 
 ---
+# yaml-language-server: $schema=./.vscode/clangd.schema.json
 # Extensionless STL-style shims (e.g. experimental/coroutine).
 If:
   PathMatch: .*clangd-support.*

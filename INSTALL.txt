@@ -1,10 +1,17 @@
 Dynamic Island for Windows Lux — install
 
 Recommended (installer):
-  1. Run DynamicIslandLux-Setup-1.0.11.exe
-  2. Finish the wizard (installs to %LOCALAPPDATA%\DynamicIslandLux\, no admin)
-  3. Optional: enable “Start with Windows” in the wizard or later in Settings
-  4. Tray icon appears; right-click → Settings… / Show island
+  1. Run DynamicIslandLux-Setup-1.2.0.exe
+  2. Choose language (English / Українська / Русский) — wizard text and first-run app language follow this choice
+  3. Finish the wizard (installs to %LOCALAPPDATA%\DynamicIslandLux\, no admin)
+  4. Optional: enable “Start with Windows” in the wizard or later in Settings
+  5. Tray icon appears; right-click → Settings… / Show island
+
+Update (already installed):
+  1. Run a newer DynamicIslandLux-Setup-*.exe (same AppId)
+  2. The wizard switches to update mode: same folder, settings kept (language not overwritten)
+  3. Running app is closed automatically, then files are replaced
+  4. Optional silent update: DynamicIslandLux-Setup-*.exe /SILENT
 
 Portable (no installer):
   1. Copy Dynamic Island Lux.exe somewhere permanent (e.g. %LOCALAPPDATA%\DynamicIslandLux\)
