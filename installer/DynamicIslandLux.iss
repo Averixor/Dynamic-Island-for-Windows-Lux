@@ -3,7 +3,7 @@
 ; Same AppId across releases → reinstall updates in place (settings kept).
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.2.1"
+  #define MyAppVersion "1.2.2"
 #endif
 
 #define MyAppName "Dynamic Island for Windows Lux"
