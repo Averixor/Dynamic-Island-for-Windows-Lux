@@ -48,21 +48,24 @@ constexpr UINT kSliderSetPos = WM_USER + 41;
 constexpr UINT kSliderGetPos = WM_USER + 42;
 constexpr WORD kSliderChanged = 0x0401;
 
-constexpr int kDlgClientW = 760;
-constexpr int kDlgClientH = 580;
-constexpr int kMinClientW = 680;
-constexpr int kMinClientH = 480;
-constexpr int kSidebarW = 176;
-constexpr int kSearchH = 28;
+constexpr int kDlgClientW = 840;
+constexpr int kDlgClientH = 620;
+constexpr int kMinClientW = 720;
+constexpr int kMinClientH = 520;
+constexpr int kSidebarW = 200;
+constexpr int kSearchH = 36;
 constexpr int kFooterH = 56;
+constexpr int kFooterBtnW = 100;
+constexpr int kPageTitleH = 26;
+constexpr int kContentPad = 20;
 constexpr int kRowH = 34;
 constexpr int kHeaderH = 22;
 constexpr int kControlH = 24;
 constexpr int kPreviewH = 118;
 
 constexpr SettingGroup kNavOrder[] = {
-    SettingGroup::Themes,    SettingGroup::Appearance, SettingGroup::Modules,   SettingGroup::Behavior,
-    SettingGroup::Animations, SettingGroup::Indicators, SettingGroup::Shortcuts, SettingGroup::General,
+    SettingGroup::General,    SettingGroup::Themes,     SettingGroup::Appearance, SettingGroup::Modules,
+    SettingGroup::Behavior,   SettingGroup::Animations, SettingGroup::Indicators, SettingGroup::Shortcuts,
 };
 
 const wchar_t kScrollClass[] = L"DynamicIslandLux.SettingsScroll";
@@ -97,6 +100,7 @@ struct CardHead {
 
 struct DialogState {
   HWND search = nullptr;
+  HWND pageTitle = nullptr;
   HWND scroll = nullptr;
   HWND content = nullptr;
   HWND preview = nullptr;
@@ -111,15 +115,18 @@ struct DialogState {
   std::vector<RowRef> rows;
   std::vector<std::wstring> baseline;
   std::vector<RECT> cardRects;
+  std::vector<int> rowTop;
   wchar_t filter[128] = {};
   SettingsUiLoc::Lang lang = SettingsUiLoc::Lang::En;
-  SettingGroup category = SettingGroup::Themes;
+  SettingGroup category = SettingGroup::General;
+  size_t jumpSchemaIndex = static_cast<size_t>(-1);
   int contentHeight = 0;
   int scrollY = 0;
   int dpi = 96;
   int wheelRemainder = 0;
   HFONT uiFont = nullptr;
   HFONT headerFont = nullptr;
+  HFONT titleFont = nullptr;
   HFONT previewFont = nullptr;
   SettingsDialogPalette palette{};
   HBRUSH windowBrush = nullptr;
@@ -200,6 +207,13 @@ bool ShowFocusCue(HWND hwnd) {
   return hwnd && GetFocus() == hwnd;
 }
 
+bool FindNoCaseMatch(const wchar_t* haystack, const wchar_t* needle, size_t* start, size_t* length);
+void DrawHighlightedText(HDC hdc, const wchar_t* text, RECT rc, COLORREF normal, COLORREF highlight,
+                         const wchar_t* filter);
+void LayoutContent(DialogState& st);
+void JumpToSetting(HWND hwnd, DialogState& st, size_t schemaIndex);
+void JumpToFirstMatch(HWND hwnd, DialogState& st);
+
 HFONT CreateUiFont(int dpi) {
   NONCLIENTMETRICSW metrics = {};
   metrics.cbSize = sizeof(metrics);
@@ -268,6 +282,10 @@ HBRUSH HandleCtlColor(DialogState& st, HDC hdc, HWND child) {
     text = st.palette.bannerText;
     bg = st.palette.bannerBg;
     brush = st.bannerBrush ? st.bannerBrush : st.windowBrush;
+  } else if (child && child == st.pageTitle) {
+    text = st.palette.text;
+    bg = st.palette.windowBg;
+    brush = st.windowBrush;
   } else if (child && child == st.emptyLabel) {
     text = st.palette.muted;
     bg = st.palette.windowBg;
@@ -803,11 +821,16 @@ void PaintCheckbox(HWND hwnd, HDC hdc, const DialogState& st) {
   GetWindowTextW(hwnd, text, ARRAYSIZE(text));
   RECT textRc = rc;
   textRc.left = boxRc.right + MulDiv(8, dpi, 96);
-  SetBkMode(hdc, TRANSPARENT);
-  SetTextColor(hdc, enabled ? st.palette.text : st.palette.muted);
   HFONT font = reinterpret_cast<HFONT>(SendMessageW(hwnd, WM_GETFONT, 0, 0));
   HGDIOBJ oldFont = font ? SelectObject(hdc, font) : nullptr;
-  DrawTextW(hdc, text, -1, &textRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+  const COLORREF normal = enabled ? st.palette.text : st.palette.muted;
+  if (st.filter[0] && enabled) {
+    DrawHighlightedText(hdc, text, textRc, normal, st.palette.accent, st.filter);
+  } else {
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, normal);
+    DrawTextW(hdc, text, -1, &textRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+  }
   if (oldFont) {
     SelectObject(hdc, oldFont);
   }
@@ -846,6 +869,19 @@ void PaintSwatch(HWND hwnd, HDC hdc, const DialogState& st) {
   }
 }
 
+void FillRoundRectBrush(HDC hdc, const RECT& rc, int radius, HBRUSH brush) {
+  if (!brush) {
+    return;
+  }
+  HRGN rgn = CreateRoundRectRgn(rc.left, rc.top, rc.right + 1, rc.bottom + 1, radius, radius);
+  if (rgn) {
+    FillRgn(hdc, rgn, brush);
+    DeleteObject(rgn);
+  } else {
+    FillRect(hdc, &rc, brush);
+  }
+}
+
 void PaintNavButton(HWND hwnd, HDC hdc, const DialogState& st) {
   RECT rc = {};
   GetClientRect(hwnd, &rc);
@@ -853,35 +889,38 @@ void PaintNavButton(HWND hwnd, HDC hdc, const DialogState& st) {
   const bool selected =
       index >= 0 && index < static_cast<int>(ARRAYSIZE(kNavOrder)) && kNavOrder[index] == st.category;
   const bool hot = GetPropW(hwnd, kHotProp) != nullptr;
-  HBRUSH fill = st.navBrush;
+  if (st.navBrush) {
+    FillRect(hdc, &rc, st.navBrush);
+  } else if (st.windowBrush) {
+    FillRect(hdc, &rc, st.windowBrush);
+  }
+  const int radius = (std::max)(4, Px(st, 6));
+  RECT pill = rc;
+  InflateRect(&pill, -Px(st, 4), -Px(st, 1));
   if (selected && st.navSelectedBrush) {
-    fill = st.navSelectedBrush;
-  } else if (hot) {
-    fill = st.elevatedBrush;
-  }
-  if (!fill) {
-    fill = st.windowBrush;
-  }
-  if (fill) {
-    FillRect(hdc, &rc, fill);
+    FillRoundRectBrush(hdc, pill, radius, st.navSelectedBrush);
+  } else if (hot && st.elevatedBrush) {
+    FillRoundRectBrush(hdc, pill, radius, st.elevatedBrush);
   }
   if (selected) {
-    RECT bar = rc;
-    bar.right = bar.left + (std::max)(3, Px(st, 3));
+    RECT bar = pill;
+    bar.left = pill.left;
+    bar.right = pill.left + (std::max)(3, Px(st, 3));
+    const int barRadius = (std::max)(2, Px(st, 2));
     HBRUSH accent = CreateSolidBrush(st.palette.accent);
     if (accent) {
-      FillRect(hdc, &bar, accent);
+      FillRoundRectBrush(hdc, bar, barRadius, accent);
       DeleteObject(accent);
     }
   }
   if (ShowFocusCue(hwnd)) {
-    RECT ring = rc;
-    InflateRect(&ring, -2, -2);
+    RECT ring = pill;
+    InflateRect(&ring, -1, -1);
     PaintFocusRing(hdc, ring, st.palette.focus);
   }
   wchar_t text[128] = {};
   GetWindowTextW(hwnd, text, ARRAYSIZE(text));
-  RECT textRc = rc;
+  RECT textRc = pill;
   textRc.left += Px(st, 14);
   textRc.right -= Px(st, 8);
   SetBkMode(hdc, TRANSPARENT);
@@ -958,6 +997,7 @@ LRESULT CALLBACK ButtonThemeProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
 
 LRESULT CALLBACK EditThemeProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
   DialogState* st = StateFrom(hwnd);
+  const bool isSearch = st && hwnd == st->search;
   switch (msg) {
   case WM_NCPAINT: {
     const LRESULT hit = DefSubclassProc(hwnd, msg, wParam, lParam);
@@ -967,6 +1007,44 @@ LRESULT CALLBACK EditThemeProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
     }
     return hit;
   }
+  case WM_PAINT:
+    if (isSearch && st) {
+      const LRESULT hit = DefSubclassProc(hwnd, msg, wParam, lParam);
+      HDC hdc = GetDC(hwnd);
+      if (hdc) {
+        RECT rc = {};
+        GetClientRect(hwnd, &rc);
+        HBRUSH border = CreateSolidBrush(ShowFocusCue(hwnd) ? st->palette.focus : st->palette.border);
+        if (border) {
+          FrameRect(hdc, &rc, border);
+          DeleteObject(border);
+        }
+        ReleaseDC(hwnd, hdc);
+      }
+      return hit;
+    }
+    break;
+  case WM_KEYDOWN:
+    if (isSearch && (wParam == VK_RETURN || wParam == VK_ESCAPE)) {
+      if (wParam == VK_ESCAPE) {
+        SetWindowTextW(hwnd, L"");
+        return 0;
+      }
+      if (st->filter[0]) {
+        JumpToFirstMatch(GetParent(hwnd), *st);
+      }
+      return 0;
+    }
+    break;
+  case WM_GETDLGCODE:
+    if (isSearch) {
+      const LRESULT base = DefSubclassProc(hwnd, msg, wParam, lParam);
+      if (wParam == VK_RETURN || wParam == VK_ESCAPE) {
+        return base | DLGC_WANTALLKEYS;
+      }
+      return base | DLGC_WANTCHARS;
+    }
+    break;
   case WM_SETFOCUS:
   case WM_KILLFOCUS: {
     const LRESULT hit = DefSubclassProc(hwnd, msg, wParam, lParam);
@@ -1240,17 +1318,87 @@ LRESULT CALLBACK HeaderThemeProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
   return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
+bool FindNoCaseMatch(const wchar_t* haystack, const wchar_t* needle, size_t* start, size_t* length) {
+  if (!haystack || !needle || !needle[0]) {
+    return false;
+  }
+  const size_t needleLen = wcslen(needle);
+  for (size_t i = 0; haystack[i]; ++i) {
+    size_t matched = 0;
+    while (haystack[i + matched] && matched < needleLen &&
+           towlower(haystack[i + matched]) == towlower(needle[matched])) {
+      ++matched;
+    }
+    if (matched == needleLen) {
+      if (start) {
+        *start = i;
+      }
+      if (length) {
+        *length = needleLen;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+void DrawHighlightedText(HDC hdc, const wchar_t* text, RECT rc, COLORREF normal, COLORREF highlight,
+                         const wchar_t* filter) {
+  if (!text) {
+    return;
+  }
+  size_t matchStart = 0;
+  size_t matchLen = 0;
+  const bool hasMatch = filter && filter[0] && FindNoCaseMatch(text, filter, &matchStart, &matchLen);
+  SetBkMode(hdc, TRANSPARENT);
+  if (!hasMatch) {
+    SetTextColor(hdc, normal);
+    DrawTextW(hdc, text, -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    return;
+  }
+  const size_t total = wcslen(text);
+  RECT cursor = rc;
+  SIZE size = {};
+  if (matchStart > 0) {
+    SetTextColor(hdc, normal);
+    GetTextExtentPoint32W(hdc, text, static_cast<int>(matchStart), &size);
+    RECT part = cursor;
+    part.right = (std::min)(cursor.right, cursor.left + size.cx);
+    DrawTextW(hdc, text, static_cast<int>(matchStart), &part,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP);
+    cursor.left += size.cx;
+  }
+  if (matchLen > 0 && cursor.left < rc.right) {
+    SetTextColor(hdc, highlight);
+    GetTextExtentPoint32W(hdc, text + matchStart, static_cast<int>(matchLen), &size);
+    RECT part = cursor;
+    part.right = (std::min)(cursor.right, cursor.left + size.cx);
+    DrawTextW(hdc, text + matchStart, static_cast<int>(matchLen), &part,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP);
+    cursor.left += size.cx;
+  }
+  if (matchStart + matchLen < total && cursor.left < rc.right) {
+    SetTextColor(hdc, normal);
+    DrawTextW(hdc, text + matchStart + matchLen, -1, &cursor,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+  }
+}
+
 void PaintLabel(HWND hwnd, HDC hdc, const DialogState& st) {
   RECT rc = {};
   GetClientRect(hwnd, &rc);
   const bool banner = hwnd == st.banner;
   const bool empty = hwnd == st.emptyLabel;
+  const bool title = hwnd == st.pageTitle;
   const bool muted = GetPropW(hwnd, kMutedProp) != nullptr || IsWindowEnabled(hwnd) == FALSE;
   HBRUSH bg = st.elevatedBrush ? st.elevatedBrush : st.windowBrush;
   COLORREF text = muted ? st.palette.muted : st.palette.text;
   if (banner) {
     bg = st.bannerBrush ? st.bannerBrush : st.windowBrush;
     text = st.palette.bannerText;
+  } else if (title) {
+    bg = st.windowBrush ? st.windowBrush : st.elevatedBrush;
+    text = st.palette.text;
   } else if (empty) {
     bg = st.windowBrush ? st.windowBrush : st.elevatedBrush;
     text = st.palette.muted;
@@ -1260,11 +1408,15 @@ void PaintLabel(HWND hwnd, HDC hdc, const DialogState& st) {
   }
   wchar_t textBuf[512] = {};
   GetWindowTextW(hwnd, textBuf, ARRAYSIZE(textBuf));
-  SetBkMode(hdc, TRANSPARENT);
-  SetTextColor(hdc, text);
   HFONT font = reinterpret_cast<HFONT>(SendMessageW(hwnd, WM_GETFONT, 0, 0));
   HGDIOBJ old = font ? SelectObject(hdc, font) : nullptr;
-  DrawTextW(hdc, textBuf, -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+  if (!banner && !empty && !title && st.filter[0]) {
+    DrawHighlightedText(hdc, textBuf, rc, text, st.palette.accent, st.filter);
+  } else {
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, text);
+    DrawTextW(hdc, textBuf, -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+  }
   if (old) {
     SelectObject(hdc, old);
   }
@@ -1292,6 +1444,27 @@ LRESULT CALLBACK LabelThemeProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
   }
   case WM_NCDESTROY:
     RemovePropW(hwnd, kMutedProp);
+    break;
+  case WM_LBUTTONUP:
+    if (st && st->filter[0] && hwnd != st->pageTitle && hwnd != st->emptyLabel && hwnd != st->banner) {
+      for (const RowRef& row : st->rows) {
+        if (row.label == hwnd) {
+          HWND dialog = nullptr;
+          for (HWND cur = hwnd; cur; cur = GetParent(cur)) {
+            wchar_t cls[32] = {};
+            GetClassNameW(cur, cls, ARRAYSIZE(cls));
+            if (wcscmp(cls, L"#32770") == 0) {
+              dialog = cur;
+              break;
+            }
+          }
+          if (dialog) {
+            JumpToSetting(dialog, *st, row.schemaIndex);
+          }
+          return 0;
+        }
+      }
+    }
     break;
   case WM_MOUSEWHEEL:
     if (HWND parent = GetParent(hwnd)) {
@@ -1452,27 +1625,53 @@ LRESULT CALLBACK PreviewProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
   return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-bool ContainsNoCase(const wchar_t* haystack, const wchar_t* needle) {
-  if (!haystack || !needle || !needle[0]) {
-    return true;
+int MatchRelevance(const wchar_t* haystack, const wchar_t* needle) {
+  if (!needle || !needle[0]) {
+    return 1000;
   }
-  for (const wchar_t* h = haystack; *h; ++h) {
-    const wchar_t* a = h;
-    const wchar_t* b = needle;
-    while (*a && *b && towlower(*a) == towlower(*b)) {
-      ++a;
-      ++b;
-    }
-    if (!*b) {
-      return true;
+  if (!haystack || !haystack[0]) {
+    return 900;
+  }
+  size_t start = 0;
+  size_t length = 0;
+  if (!FindNoCaseMatch(haystack, needle, &start, &length)) {
+    return 900;
+  }
+  if (start == 0) {
+    return static_cast<int>(start);
+  }
+  if (start > 0) {
+    const wchar_t prev = haystack[start - 1];
+    if (prev == L'.' || prev == L' ' || prev == L'-' || prev == L'_') {
+      return 100 + static_cast<int>(start);
     }
   }
-  return false;
+  return 200 + static_cast<int>(start);
+}
+
+int RowMatchRelevance(const RowRef& row, const wchar_t* filter) {
+  const SettingDef& def = kSettingSchema[row.schemaIndex];
+  const int labelScore = MatchRelevance(row.labelText.c_str(), filter);
+  const int keyScore = MatchRelevance(def.key, filter) + 50;
+  return (std::min)(labelScore, keyScore);
+}
+
+int GroupNavRank(SettingGroup group) {
+  for (int i = 0; i < static_cast<int>(ARRAYSIZE(kNavOrder)); ++i) {
+    if (kNavOrder[i] == group) {
+      return i;
+    }
+  }
+  return 100;
 }
 
 bool RowMatchesFilter(const RowRef& row, const wchar_t* filter) {
+  if (!filter || !filter[0]) {
+    return true;
+  }
   const SettingDef& def = kSettingSchema[row.schemaIndex];
-  return ContainsNoCase(def.key, filter) || ContainsNoCase(row.labelText.c_str(), filter);
+  return FindNoCaseMatch(def.key, filter, nullptr, nullptr) ||
+         FindNoCaseMatch(row.labelText.c_str(), filter, nullptr, nullptr);
 }
 
 bool RowVisible(const DialogState& st, const RowRef& row) {
@@ -1483,6 +1682,43 @@ bool RowVisible(const DialogState& st, const RowRef& row) {
     return true;
   }
   return kSettingSchema[row.schemaIndex].group == st.category;
+}
+
+std::wstring DisplayLabelForRow(const DialogState& st, const RowRef& row) {
+  if (st.filter[0] == L'\0') {
+    return row.labelText;
+  }
+  const SettingDef& def = kSettingSchema[row.schemaIndex];
+  std::wstring text = row.labelText;
+  text += L"  ·  ";
+  text += SettingsUiLoc::GroupTitle(st.lang, def.group);
+  return text;
+}
+
+void SyncRowDisplayText(DialogState& st) {
+  for (RowRef& row : st.rows) {
+    const std::wstring text = DisplayLabelForRow(st, row);
+    if (row.label) {
+      SetWindowTextW(row.label, text.c_str());
+    } else if (row.control) {
+      wchar_t cls[32] = {};
+      GetClassNameW(row.control, cls, ARRAYSIZE(cls));
+      if (_wcsicmp(cls, L"BUTTON") == 0) {
+        SetWindowTextW(row.control, text.c_str());
+      }
+    }
+  }
+}
+
+void UpdatePageTitle(DialogState& st) {
+  if (!st.pageTitle) {
+    return;
+  }
+  if (st.filter[0]) {
+    SetWindowTextW(st.pageTitle, SettingsUiLoc::SearchResultsTitle(st.lang));
+  } else {
+    SetWindowTextW(st.pageTitle, SettingsUiLoc::GroupTitle(st.lang, st.category));
+  }
 }
 
 bool ShowPreview(const DialogState& st) {
@@ -1810,6 +2046,7 @@ void ApplyFonts(DialogState& st) {
     }
   };
   assign(st.search, st.uiFont);
+  assign(st.pageTitle, st.titleFont ? st.titleFont : st.headerFont);
   assign(st.okBtn, st.uiFont);
   assign(st.cancelBtn, st.uiFont);
   assign(st.applyBtn, st.uiFont);
@@ -1837,12 +2074,15 @@ void ApplyFonts(DialogState& st) {
 void RebuildFonts(DialogState& st) {
   HFONT next = CreateUiFont(st.dpi);
   HFONT header = CreateWeightFont(next, st.dpi, FW_SEMIBOLD, 0);
+  HFONT title = CreateWeightFont(next, st.dpi, FW_SEMIBOLD, 22);
   HFONT preview = CreateWeightFont(next, st.dpi, FW_SEMIBOLD, 20);
   HFONT previous = st.uiFont;
   HFONT previousHeader = st.headerFont;
+  HFONT previousTitle = st.titleFont;
   HFONT previousPreview = st.previewFont;
   st.uiFont = next;
   st.headerFont = header;
+  st.titleFont = title;
   st.previewFont = preview;
   ApplyFonts(st);
   if (previous) {
@@ -1851,6 +2091,9 @@ void RebuildFonts(DialogState& st) {
   if (previousHeader) {
     DeleteObject(previousHeader);
   }
+  if (previousTitle) {
+    DeleteObject(previousTitle);
+  }
   if (previousPreview) {
     DeleteObject(previousPreview);
   }
@@ -1858,6 +2101,7 @@ void RebuildFonts(DialogState& st) {
 
 void ThemeAllControls(DialogState& st) {
   ApplyControlTheme(st.search);
+  ApplyControlTheme(st.pageTitle);
   ApplyControlTheme(st.okBtn);
   ApplyControlTheme(st.cancelBtn);
   ApplyControlTheme(st.applyBtn);
@@ -1879,7 +2123,10 @@ void ThemeAllControls(DialogState& st) {
 
 void RefreshTheme(HWND hwnd, DialogState& st);
 void UpdateEnabled(DialogState& st);
+void LayoutContent(DialogState& st);
 void LayoutShell(HWND hwnd, DialogState& st, bool placeOuter);
+void JumpToSetting(HWND hwnd, DialogState& st, size_t schemaIndex);
+void JumpToFirstMatch(HWND hwnd, DialogState& st);
 
 void InvalidateChrome(HWND hwnd, DialogState& st) {
   RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME | RDW_UPDATENOW);
@@ -2208,10 +2455,77 @@ void PlaceRow(DialogState& st, RowRef& row, int left, int top, int width) {
   }
 }
 
+void ScrollRowIntoView(DialogState& st, size_t schemaIndex) {
+  if (!st.scroll || schemaIndex >= st.rowTop.size()) {
+    return;
+  }
+  const int top = st.rowTop[schemaIndex];
+  if (top < 0) {
+    return;
+  }
+  RECT rc = {};
+  GetClientRect(st.scroll, &rc);
+  const int page = (std::max)(1, static_cast<int>(rc.bottom - rc.top));
+  const int rowH = Px(st, kRowH);
+  const int margin = Px(st, 8);
+  if (top < st.scrollY + margin) {
+    ScrollTo(st, top - margin);
+  } else if (top + rowH > st.scrollY + page - margin) {
+    ScrollTo(st, top + rowH - page + margin);
+  }
+}
+
+void JumpToSetting(HWND hwnd, DialogState& st, size_t schemaIndex) {
+  if (schemaIndex >= kSettingSchemaCount) {
+    return;
+  }
+  const SettingDef& def = kSettingSchema[schemaIndex];
+  if (def.group == SettingGroup::Runtime) {
+    return;
+  }
+  st.category = def.group;
+  st.jumpSchemaIndex = schemaIndex;
+  UpdatePageTitle(st);
+  LayoutContent(st);
+  ScrollRowIntoView(st, schemaIndex);
+  for (NavItem& item : st.nav) {
+    InvalidateRect(item.button, nullptr, FALSE);
+  }
+  if (st.pageTitle) {
+    InvalidateRect(st.pageTitle, nullptr, FALSE);
+  }
+  (void)hwnd;
+}
+
+void JumpToFirstMatch(HWND hwnd, DialogState& st) {
+  size_t bestIndex = static_cast<size_t>(-1);
+  int bestScore = 10000;
+  int bestGroup = 1000;
+  for (size_t i = 0; i < st.rows.size(); ++i) {
+    if (!RowVisible(st, st.rows[i])) {
+      continue;
+    }
+    const int score = RowMatchRelevance(st.rows[i], st.filter);
+    const int group = GroupNavRank(kSettingSchema[st.rows[i].schemaIndex].group);
+    if (score < bestScore || (score == bestScore && group < bestGroup) ||
+        (score == bestScore && group == bestGroup &&
+         (bestIndex == static_cast<size_t>(-1) || i < bestIndex))) {
+      bestScore = score;
+      bestGroup = group;
+      bestIndex = i;
+    }
+  }
+  if (bestIndex != static_cast<size_t>(-1)) {
+    JumpToSetting(hwnd, st, st.rows[bestIndex].schemaIndex);
+  }
+}
+
 void LayoutContent(DialogState& st) {
   if (!st.content) {
     return;
   }
+  SyncRowDisplayText(st);
+  UpdatePageTitle(st);
   RECT rc = {};
   GetClientRect(st.scroll ? st.scroll : st.content, &rc);
   int width = static_cast<int>(rc.right - rc.left);
@@ -2225,7 +2539,21 @@ void LayoutContent(DialogState& st) {
       order.push_back(i);
     }
   }
+  const bool searching = st.filter[0] != L'\0';
   std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+    if (searching) {
+      const int scoreA = RowMatchRelevance(st.rows[a], st.filter);
+      const int scoreB = RowMatchRelevance(st.rows[b], st.filter);
+      if (scoreA != scoreB) {
+        return scoreA < scoreB;
+      }
+      const int groupA = GroupNavRank(kSettingSchema[st.rows[a].schemaIndex].group);
+      const int groupB = GroupNavRank(kSettingSchema[st.rows[b].schemaIndex].group);
+      if (groupA != groupB) {
+        return groupA < groupB;
+      }
+      return a < b;
+    }
     const int rankA = CardRank(st.rows[a].card);
     const int rankB = CardRank(st.rows[b].card);
     if (rankA != rankB) {
@@ -2256,6 +2584,7 @@ void LayoutContent(DialogState& st) {
   const int pad = Px(st, 12);
   int y = margin;
   st.cardRects.clear();
+  st.rowTop.assign(kSettingSchemaCount, -1);
   const UINT showFlags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_SHOWWINDOW;
   if (st.preview) {
     if (ShowPreview(st)) {
@@ -2268,6 +2597,7 @@ void LayoutContent(DialogState& st) {
 
   if (order.empty()) {
     if (st.emptyLabel) {
+      SetWindowTextW(st.emptyLabel, SettingsUiLoc::NoMatches(st.lang));
       SetWindowPos(st.emptyLabel, nullptr, margin, y, (std::max)(1, width - margin * 2), Px(st, 28), showFlags);
       y += Px(st, 40);
     }
@@ -2290,7 +2620,7 @@ void LayoutContent(DialogState& st) {
 
   for (size_t index : order) {
     RowRef& row = st.rows[index];
-    if (!open || row.card != current) {
+    if (!searching && (!open || row.card != current)) {
       if (open) {
         closeCard(y + Px(st, 6));
         y += Px(st, 6) + margin;
@@ -2303,8 +2633,12 @@ void LayoutContent(DialogState& st) {
                      (std::max)(1, width - (margin + pad) * 2), Px(st, kHeaderH), showFlags);
       }
       y += Px(st, 8) + Px(st, kHeaderH);
+    } else if (searching && !open) {
+      open = true;
+      cardTop = y;
     }
     const RowBand band = RowBandForView(st.dpi, width);
+    st.rowTop[row.schemaIndex] = y;
     PlaceRow(st, row, band.left, y, band.width);
     y += Px(st, kRowH);
   }
@@ -2315,6 +2649,11 @@ void LayoutContent(DialogState& st) {
   st.contentHeight = y + margin;
   UpdateScrollBar(st);
   PlaceContent(st);
+  if (st.jumpSchemaIndex != static_cast<size_t>(-1)) {
+    const size_t target = st.jumpSchemaIndex;
+    st.jumpSchemaIndex = static_cast<size_t>(-1);
+    ScrollRowIntoView(st, target);
+  }
   InvalidateWindowTree(st.content);
   if (st.scroll) {
     InvalidateWindowTree(st.scroll);
@@ -2351,53 +2690,72 @@ void LayoutShell(HWND hwnd, DialogState& st, bool placeOuter) {
   GetClientRect(hwnd, &client);
   const int clientW = client.right - client.left;
   const int clientH = client.bottom - client.top;
-  const int pad = Px(st, 12);
+  const int pad = Px(st, kContentPad);
+  const int sidebarPad = Px(st, 8);
   const int bannerH = st.bannerText.empty() ? 0 : Px(st, 28);
-  const int footerTop = clientH - Px(st, 40);
-  if (st.search) {
-    SetWindowPos(st.search, nullptr, pad, pad, (std::max)(1, clientW - pad * 2), Px(st, kSearchH), kMoveNoPaint);
-  }
-  const int navTop = pad + Px(st, kSearchH) + Px(st, 8);
+  const int footerH = Px(st, kFooterH);
+  const int footerTop = clientH - footerH;
   const int navW = Px(st, kSidebarW);
+  const int contentX = navW + Px(st, 4);
+  const int contentRightPad = pad;
+  const int contentW = (std::max)(1, clientW - contentX - contentRightPad);
+
   const int navBtnH = Px(st, 34);
   const int navGap = Px(st, 2);
+  const int navTop = sidebarPad;
   for (size_t i = 0; i < st.nav.size(); ++i) {
-    SetWindowPos(st.nav[i].button, nullptr, Px(st, 8), navTop + static_cast<int>(i) * (navBtnH + navGap),
-                 (std::max)(1, navW - Px(st, 16)), navBtnH, kMoveNoPaint);
+    const int y = navTop + static_cast<int>(i) * (navBtnH + navGap);
+    if (y + navBtnH > footerTop - sidebarPad) {
+      break;
+    }
+    SetWindowPos(st.nav[i].button, nullptr, sidebarPad, y, (std::max)(1, navW - sidebarPad * 2), navBtnH,
+                 kMoveNoPaint);
   }
-  const int contentX = navW + Px(st, 4);
-  const int contentW = (std::max)(1, clientW - contentX - pad);
-  const int contentBottom = footerTop - bannerH - Px(st, 8);
-  const int contentH = (std::max)(Px(st, 80), contentBottom - navTop);
+
+  const int searchH = Px(st, kSearchH);
+  const int titleH = Px(st, kPageTitleH);
+  const int searchY = pad;
+  if (st.search) {
+    SetWindowPos(st.search, nullptr, contentX, searchY, contentW, searchH, kMoveNoPaint);
+  }
+  const int titleY = searchY + searchH + Px(st, 10);
+  if (st.pageTitle) {
+    SetWindowPos(st.pageTitle, nullptr, contentX, titleY, contentW, titleH, kMoveNoPaint);
+  }
+  const int scrollTop = titleY + titleH + Px(st, 8);
+  const int contentBottom = footerTop - bannerH - (bannerH > 0 ? Px(st, 4) : pad);
+  const int contentH = (std::max)(Px(st, 80), contentBottom - scrollTop);
   if (st.scroll) {
-    SetWindowPos(st.scroll, nullptr, contentX, navTop, contentW, contentH, kMoveNoPaint);
+    SetWindowPos(st.scroll, nullptr, contentX, scrollTop, contentW, contentH, kMoveNoPaint);
   }
   if (st.banner) {
     if (bannerH > 0) {
-      SetWindowPos(st.banner, nullptr, contentX, navTop + contentH + Px(st, 4), contentW, bannerH,
+      SetWindowPos(st.banner, nullptr, contentX, scrollTop + contentH + Px(st, 4), contentW, bannerH,
                    kMoveNoPaint | SWP_SHOWWINDOW);
     } else {
       SetWindowPos(st.banner, nullptr, 0, 0, 0, 0, kMoveNoPaint | SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE);
     }
   }
-  const int btnY = footerTop;
+
   const int btnH = Px(st, 28);
+  const int btnY = footerTop + (footerH - btnH) / 2;
   const int gap = Px(st, 8);
+  const int btnW = Px(st, kFooterBtnW);
   int x = clientW - pad;
   if (st.okBtn) {
-    x -= Px(st, 80);
-    SetWindowPos(st.okBtn, nullptr, x, btnY, Px(st, 80), btnH, kMoveNoPaint);
+    x -= btnW;
+    SetWindowPos(st.okBtn, nullptr, x, btnY, btnW, btnH, kMoveNoPaint);
   }
   if (st.applyBtn) {
-    x -= gap + Px(st, 128);
-    SetWindowPos(st.applyBtn, nullptr, x, btnY, Px(st, 128), btnH, kMoveNoPaint);
+    x -= gap + btnW;
+    SetWindowPos(st.applyBtn, nullptr, x, btnY, btnW, btnH, kMoveNoPaint);
   }
   if (st.cancelBtn) {
-    x -= gap + Px(st, 118);
-    SetWindowPos(st.cancelBtn, nullptr, x, btnY, Px(st, 118), btnH, kMoveNoPaint);
+    x -= gap + btnW;
+    SetWindowPos(st.cancelBtn, nullptr, x, btnY, btnW, btnH, kMoveNoPaint);
   }
   if (st.resetBtn) {
-    SetWindowPos(st.resetBtn, nullptr, pad, btnY, Px(st, 188), btnH, kMoveNoPaint);
+    SetWindowPos(st.resetBtn, nullptr, pad, btnY, Px(st, 168), btnH, kMoveNoPaint);
   }
   LayoutContent(st);
   InvalidateWindowTree(hwnd);
@@ -2708,12 +3066,19 @@ void BuildControls(HWND hwnd, DialogState& st) {
   }
 
   const HINSTANCE instance = GetModuleHandleW(nullptr);
-  st.search = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+  st.search = CreateWindowExW(0, L"EDIT", L"",
                               WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS | ES_AUTOHSCROLL, 0, 0, 0,
                               0, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdSearch)), instance,
                               nullptr);
   SendMessageW(st.search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(SettingsUiLoc::FilterCue(st.lang)));
   SubclassEdit(st.search);
+
+  st.pageTitle = CreateWindowExW(0, L"STATIC", SettingsUiLoc::GroupTitle(st.lang, st.category),
+                                 WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 0, 0, 0, 0,
+                                 hwnd, nullptr, instance, nullptr);
+  if (st.pageTitle) {
+    SetWindowSubclass(st.pageTitle, LabelThemeProc, kSubLabel, 0);
+  }
 
   for (int i = 0; i < static_cast<int>(ARRAYSIZE(kNavOrder)); ++i) {
     NavItem item;
@@ -2868,6 +3233,7 @@ void RemoveSubclasses(DialogState& st) {
     }
   };
   drop(st.search, EditThemeProc, kSubEdit);
+  drop(st.pageTitle, LabelThemeProc, kSubLabel);
   drop(st.emptyLabel, LabelThemeProc, kSubLabel);
   drop(st.banner, LabelThemeProc, kSubLabel);
   drop(st.okBtn, ButtonThemeProc, kSubButton);
@@ -2943,6 +3309,11 @@ LRESULT CALLBACK ContentProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
       if (code == BN_CLICKED && id >= kSwatchIdBase) {
         if (RowRef* row = RowForControlId(*st, id)) {
           PickColor(parent, *st, *row);
+        }
+      }
+      if (st->filter[0] && code == BN_CLICKED) {
+        if (RowRef* row = RowForControlId(*st, id)) {
+          JumpToSetting(parent, *st, row->schemaIndex);
         }
       }
       OnSettingChanged(parent, *st, KeyForControl(*st, id));
@@ -3044,15 +3415,20 @@ LRESULT CALLBACK ScrollProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 void SelectCategory(HWND hwnd, DialogState& st, SettingGroup group) {
   st.category = group;
   st.filter[0] = L'\0';
+  st.jumpSchemaIndex = static_cast<size_t>(-1);
   KillTimer(hwnd, kFilterTimer);
   if (st.search) {
     UpdateGuard guard(st.updating);
     SetWindowTextW(st.search, L"");
   }
   st.scrollY = 0;
+  UpdatePageTitle(st);
   LayoutContent(st);
   for (NavItem& item : st.nav) {
     InvalidateRect(item.button, nullptr, FALSE);
+  }
+  if (st.pageTitle) {
+    InvalidateRect(st.pageTitle, nullptr, FALSE);
   }
 }
 
@@ -3093,7 +3469,8 @@ INT_PTR CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
       if (st->windowBrush) {
         FillRect(hdc, &rc, st->windowBrush);
       }
-      RECT nav = {0, 0, Px(*st, kSidebarW), rc.bottom};
+      const int footer = rc.bottom - Px(*st, kFooterH);
+      RECT nav = {0, 0, Px(*st, kSidebarW), footer};
       if (st->navBrush) {
         FillRect(hdc, &nav, st->navBrush);
       }
@@ -3102,8 +3479,7 @@ INT_PTR CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         HGDIOBJ old = SelectObject(hdc, pen);
         const int split = Px(*st, kSidebarW);
         MoveToEx(hdc, split, 0, nullptr);
-        LineTo(hdc, split, rc.bottom);
-        const int footer = rc.bottom - Px(*st, kFooterH);
+        LineTo(hdc, split, footer);
         MoveToEx(hdc, 0, footer, nullptr);
         LineTo(hdc, rc.right, footer);
         SelectObject(hdc, old);
@@ -3251,6 +3627,9 @@ INT_PTR CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
       if (st->headerFont) {
         DeleteObject(st->headerFont);
       }
+      if (st->titleFont) {
+        DeleteObject(st->titleFont);
+      }
       if (st->previewFont) {
         DeleteObject(st->previewFont);
       }
@@ -3278,7 +3657,7 @@ bool RectInside(const RECT& rc, int left, int top, int right, int bottom) {
 
 int ScrollClientForDialog(int dpi, int clientDip) {
   const int clientW = Dip(dpi, clientDip);
-  const int outerPad = Dip(dpi, 12);
+  const int outerPad = Dip(dpi, kContentPad);
   const int contentX = Dip(dpi, kSidebarW) + Dip(dpi, 4);
   const int contentW = (std::max)(1, clientW - contentX - outerPad);
   const int scrollbar = Dip(dpi, 17);
@@ -3540,7 +3919,7 @@ bool SettingsDialogSelfTestImpl() {
                L"Порт браузерного моста (127.0.0.1)") == 0,
         L"like bridge port uk");
 
-  const int dpis[] = {96, 120, 144, 192};
+  const int dpis[] = {96, 120, 144, 168, 192};
   const int clients[] = {kMinClientW, kDlgClientW, 1280, 1920, 2560};
   for (int dpi : dpis) {
     check(LayoutRowsFit(dpi, Dip(dpi, 160)), L"narrow row fit");
@@ -3553,6 +3932,17 @@ bool SettingsDialogSelfTestImpl() {
       }
     }
   }
+
+  check(kNavOrder[0] == SettingGroup::General, L"nav general first");
+  check(MatchRelevance(L"Launch at startup", L"Launch") < MatchRelevance(L"Media launch", L"Launch"),
+        L"relevance starts-with");
+  check(MatchRelevance(L"Appearance", L"appear") < MatchRelevance(L"xyzappear", L"appear"),
+        L"relevance earlier match");
+  check(SettingsUiLoc::SearchResultsTitle(SettingsUiLoc::Lang::En) &&
+            SettingsUiLoc::SearchResultsTitle(SettingsUiLoc::Lang::En)[0],
+        L"search title");
+  check(kDlgClientW == 840 && kDlgClientH == 620 && kSidebarW == 200 && kFooterH == 56 && kFooterBtnW == 100,
+        L"shell geometry");
 
   check(BufferedDcFlushSelfTest(), L"buffer flush");
   check(PaintSessionSelfTest(), L"paint session");

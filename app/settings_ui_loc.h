@@ -82,7 +82,11 @@ inline const wchar_t* WindowTitle(Lang lang) {
 }
 
 inline const wchar_t* FilterCue(Lang lang) {
-  return Pick(lang, L"Filter settings…", L"Фільтр налаштувань…", L"Фильтр настроек…");
+  return Pick(lang, L"Search settings…", L"Пошук налаштувань…", L"Поиск настроек…");
+}
+
+inline const wchar_t* SearchResultsTitle(Lang lang) {
+  return Pick(lang, L"Search results", L"Результати пошуку", L"Результаты поиска");
 }
 
 inline const wchar_t* Ok(Lang lang) {
@@ -891,7 +895,7 @@ inline const wchar_t* ColorPickerLabel(Lang lang) {
 }
 
 inline const wchar_t* NoMatches(Lang lang) {
-  return Pick(lang, L"No matching settings", L"Немає збігів", L"Нет совпадений");
+  return Pick(lang, L"No settings found", L"Нічого не знайдено", L"Ничего не найдено");
 }
 
 }  // namespace SettingsUiLoc

@@ -19,7 +19,7 @@
 #include "media_desktop_rate.h"
 
 #ifndef LUX_APP_VERSION_STR
-#define LUX_APP_VERSION_STR "1.2.1"
+#define LUX_APP_VERSION_STR "1.2.2"
 #endif
 
 #include <shlobj.h>

@@ -1,20 +1,19 @@
-# Dynamic Island for Windows Lux — v1.2.1
+# Dynamic Island for Windows Lux — v1.2.2
 
 Windows application release.
 
-- **Tag:** `v1.2.1`
+- **Tag:** `v1.2.2`
 - **Date:** 2026-11-29
 
 The git tag is the source of truth for the release commit. Do not paste a commit hash here — editing the notes after the tag moves HEAD off the tag.
 
-## Highlights since v1.2.0
+## Highlights since v1.2.1
 
-- **Performance profiles** — tunable performance modes for smoother idle and under-load behavior
-- **DPI / display reclamp + flicker mitigations** — safer display/DPI reclamping; DComp, `SetWindowPos`, and acrylic path tweaks to reduce flicker on monitor / scale changes
-- **Network hardening** — timeouts, retry, cancel, and response cache for weather / lookup / related HTTP paths
-- **Weather IP geolocation opt-in** — blank city uses IP-based location only when “Allow IP-based weather when city is blank” is enabled
-- **Uninstall consent for user data** — settings, runtime, and logs are kept by default; wipe only if the user checks the uninstall option or passes `/DELETEUSERDATA=1`
-- **Autostart hygiene** — installer / app Run value handling remains aligned (`HKCU` Run + StartupApproved; `--enable-autostart` on first launch)
+- **Settings shell redesign** — Fluent layout: 840×620 window, full-height sidebar (200 DIP), search and page title above content, footer bar with aligned actions
+- **Global search** — matches across all categories with relevance sort, no duplicates, category label on each hit, optional match highlight
+- **Search jump** — activating a result selects its category, scrolls the row into view without moving the dialog window, and keeps the search query until cleared
+- **Navigation polish** — General-first sidebar order; rounded selected/hover nav with accent bar
+- **Themed search field** — no classic client-edge chrome; Esc clears the query, Enter jumps to the top match
 
 ## Origin
 
@@ -43,11 +42,11 @@ The Win32 executable owns its process lifecycle, settings dialog, tray icon, aut
 
 ## Known limitations
 
-See `app/README.md` → **Known limitations**. Dual-monitor soak and live dual-install update from 1.2.0 were not validated as part of this release.
+See `app/README.md` → **Known limitations**. Dual-monitor soak and live dual-install update from 1.2.0 are not part of this release pass.
 
 ## Attachments (GitHub Release)
 
-- `DynamicIslandLux-Setup-1.2.1.exe` (Inno Setup, per-user, no admin; same AppId / `UsePreviousAppDir=yes` for in-place update)
+- `DynamicIslandLux-Setup-1.2.2.exe` (Inno Setup, per-user, no admin; same AppId / `UsePreviousAppDir=yes` for in-place update)
 - `Dynamic Island Lux.exe` (portable Release x64, `/MT`)
 - `LICENSE`
 - `NOTICE`
@@ -66,4 +65,4 @@ app\build.bat
 scripts\make-release-assets.bat
 ```
 
-Verify Properties → Details on the exe shows **File version 1.2.1**, CompanyName Dynamic Island Lux, ProductName Dynamic Island for Windows Lux.
+Verify Properties → Details on the exe shows **File version 1.2.2**, CompanyName Dynamic Island Lux, ProductName Dynamic Island for Windows Lux.
