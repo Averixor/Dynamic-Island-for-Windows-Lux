@@ -46,8 +46,8 @@ See `app/README.md` → **Known limitations**. Dual-monitor soak and live dual-i
 
 ## Attachments (GitHub Release)
 
-- `DynamicIslandLux-Setup-1.2.2.exe` (Inno Setup, per-user, no admin; same AppId / `UsePreviousAppDir=yes` for in-place update)
-- `Dynamic Island Lux.exe` (portable Release x64, `/MT`)
+- `DynamicIslandLux-1.2.2.exe` — installer (Inno, per-user, no admin; same AppId / `UsePreviousAppDir=yes` for in-place update)
+- `DynamicIslandLux-Portable-1.2.2.exe` — portable Release x64 (`/MT`), run without installing
 - `LICENSE`
 - `NOTICE`
 - `INSTALL.txt`

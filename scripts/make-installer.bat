@@ -7,7 +7,8 @@ if errorlevel 1 exit /b 1
 
 set EXE=build\Release\Dynamic Island Lux.exe
 set ISS=installer\DynamicIslandLux.iss
-set OUT=dist\v%VER%\DynamicIslandLux-Setup-%VER%.exe
+set INSTALLER=DynamicIslandLux-%VER%.exe
+set OUT=dist\v%VER%\%INSTALLER%
 
 if not exist "%EXE%" (
   echo Release exe missing - building first...
@@ -55,30 +56,30 @@ if not exist "%OUT%" (
 REM Hash via .NET SHA256 (Get-FileHash is missing in some PowerShell hosts).
 call "%~dp0_sha256.cmd" "%OUT%"
 if errorlevel 1 (
-  echo FAILED: SHA256 of Setup exe
+  echo FAILED: SHA256 of installer exe
   exit /b 1
 )
 set "SUMS=dist\v%VER%\SHA256SUMS.txt"
-set "SETUP_LINE=%SHA256_HEX%  DynamicIslandLux-Setup-%VER%.exe"
-REM Rewrite sums: keep non-Setup lines, append fresh Setup hash.
+set "SETUP_LINE=%SHA256_HEX%  %INSTALLER%"
+REM Rewrite sums: keep non-installer lines, append fresh installer hash.
 set "SUMS_TMP=%SUMS%.tmp"
 if exist "%SUMS_TMP%" del "%SUMS_TMP%"
 if exist "%SUMS%" (
   for /f "usebackq delims=" %%L in ("%SUMS%") do (
-    echo %%L| findstr /I /C:"DynamicIslandLux-Setup-" >nul
+    echo %%L| findstr /I /C:"DynamicIslandLux-Setup-" /C:" %INSTALLER%" >nul
     if errorlevel 1 >>"%SUMS_TMP%" echo %%L
   )
 )
 >>"%SUMS_TMP%" echo %SETUP_LINE%
 move /Y "%SUMS_TMP%" "%SUMS%" >nul
 if errorlevel 1 (
-  echo FAILED: could not write SHA256SUMS.txt for Setup
+  echo FAILED: could not write SHA256SUMS.txt for installer
   exit /b 1
 )
 echo %SETUP_LINE%
-findstr /I /C:"DynamicIslandLux-Setup-%VER%.exe" "%SUMS%" >nul
+findstr /I /C:" %INSTALLER%" "%SUMS%" >nul
 if errorlevel 1 (
-  echo FAILED: Setup line missing from SHA256SUMS.txt
+  echo FAILED: installer line missing from SHA256SUMS.txt
   exit /b 1
 )
 
