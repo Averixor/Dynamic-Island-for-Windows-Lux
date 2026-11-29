@@ -1,9 +1,24 @@
 # Dynamic Island for Windows Lux
 
+[![Latest release](https://img.shields.io/github/v/release/Averixor/Dynamic-Island-for-Windows-Lux)](https://github.com/Averixor/Dynamic-Island-for-Windows-Lux/releases/latest)
+
 Living pill overlay for Windows 10 / 11, inspired by the iPhone Dynamic Island. A Win32 application with its own settings, tray icon, and autostart.
 
-**Current release:** v1.2.3
-**License:** [MIT](LICENSE)
+**Current release:** v1.2.3 (matches `project(… VERSION …)` in [`app/CMakeLists.txt`](app/CMakeLists.txt) and tag `v1.2.3`)  
+**License:** [MIT](LICENSE)  
+**Issues:** [github.com/Averixor/Dynamic-Island-for-Windows-Lux/issues](https://github.com/Averixor/Dynamic-Island-for-Windows-Lux/issues)
+
+### Names
+
+| Role | Value |
+| --- | --- |
+| Product / UI title | Dynamic Island for Windows Lux |
+| Short / tray name | Dynamic Island Lux |
+| Install folder & data root | `%LOCALAPPDATA%\DynamicIslandLux\`, `%AppData%\DynamicIslandLux\` |
+| HKCU Run / StartupApproved value | `DynamicIslandLux` |
+| Installed / built exe | `Dynamic Island Lux.exe` |
+| Installer download | `DynamicIslandLux-1.2.3.exe` |
+| Portable download | `DynamicIslandLux-Portable-1.2.3.exe` |
 
 ---
 
@@ -11,7 +26,7 @@ Living pill overlay for Windows 10 / 11, inspired by the iPhone Dynamic Island. 
 
 ### Recommended (installer)
 
-1. Download `DynamicIslandLux-1.2.3.exe` from the project release.
+1. Download `DynamicIslandLux-1.2.3.exe` from the [latest release](https://github.com/Averixor/Dynamic-Island-for-Windows-Lux/releases/latest).
 2. Run the wizard (per-user install to `%LOCALAPPDATA%\DynamicIslandLux\`, no admin).
 3. Optional: enable **Start with Windows** in the wizard or later in Settings.
 4. Tray icon appears — right-click for **Settings…** / **Show island**.
@@ -40,7 +55,7 @@ Collapsed pill: clock, date, media glance. Expand on hover or click for tabs and
 | **Extras** | File tray, Bluetooth, Do Not Disturb, focus timer, Quick Lookup (dictionary / Wikipedia) |
 | **Look** | Pill / Win11 flyout / notch shapes, theme presets, adaptive theme, DWM blur / acrylic |
 
-**Languages:** Ukrainian (default), English, Russian, and more via `General.Language`.
+**Languages:** Ukrainian (default), English, Russian, and more via `General.Language` (settings UI strings are fully localized for En/Uk/Ru; other language codes fall back to English UI).
 
 ---
 
@@ -54,7 +69,7 @@ Collapsed pill: clock, date, media glance. Expand on hover or click for tabs and
 
 Like and Dislike sit on the title row of the expanded player. The same toggle covers three ways to reach the real button, and only the app that owns the current system media session is used:
 
-- **Browser** — the companion extension in `extensions/youtube-bridge` talks to `127.0.0.1` (default port **18473**).
+- **Browser** — the companion extension in [`extensions/youtube-bridge`](extensions/youtube-bridge) talks to `127.0.0.1` (setting `Modules.MediaLikeBridgePort`, default **18473**).
 - **YouTube Music Desktop** — [Pear Desktop](https://github.com/pear-devs/pear-desktop) (`th-ch/youtube-music`) API server on `127.0.0.1:26538`, and [ytmdesktop](https://github.com/ytmdesktop/ytmdesktop) Companion Server on `127.0.0.1:9863`. For **YTMDesktop v2**, turn on **Settings → Integrations → Companion Server** and approve Lux once (token under `%AppData%\DynamicIslandLux\ytmdesktop_v2_token.txt`). UI Automation cannot reach Like/Dislike inside that Electron app when Companion is off.
 - **Other desktop players** — Windows UI Automation finds Like / Dislike (or Spotify’s Save to Your Library) in YouTube Music, Spotify, TIDAL, Deezer, Apple Music, and Chrome/Edge YouTube Music windows. No plugin is required. A player that only exposes Like does not get a fake Dislike.
 
@@ -69,9 +84,19 @@ Created on first launch:
 | `%AppData%\DynamicIslandLux\settings.json` | User settings |
 | `%AppData%\DynamicIslandLux\runtime.json` | Runtime state |
 | `%AppData%\DynamicIslandLux\storage\` | App-owned data storage |
+| `%AppData%\DynamicIslandLux\ytmdesktop_v2_token.txt` | YTMDesktop Companion token (after approval) |
 | `%LocalAppData%\DynamicIslandLux\logs\lux.log` | Rotating log |
 
 Weather, lyrics, and Quick Lookup send the city or the query you type to third-party services (wttr.in, lrclib.net, dictionaryapi.dev, Wikipedia, Wiktionary). A blank weather city uses IP geolocation only when “Allow IP-based weather when city is blank” is enabled. Uninstall removes the app and autostart; settings/logs stay unless you opt in to delete user data. Track and city lines are written to the log only at Debug level.
+
+---
+
+## Known limitations
+
+- **YTMDesktop v2 Like/Dislike** requires Companion Server + one-time approval; UIA alone is not enough when Companion is off.
+- **Like/Dislike** only targets the app that owns the current SMTC session; some players expose Like but not Dislike.
+- **Dual-monitor soak** and some multi-display edge cases are still best verified manually (see [app/README.md](app/README.md)).
+- **Autostart** can be blocked by Group Policy or Task Manager “Disable”; StalePath rewrites only when *this* exe starts.
 
 ---
 
@@ -84,7 +109,8 @@ Weather, lyrics, and Quick Lookup send the city or the query you type to third-p
 
 ## Build from source
 
-Needs **Visual Studio 2022 or 2026** (Desktop C++) and **CMake ≥ 3.20** (CMake ≥ 4.2 for Visual Studio 2026).
+Needs **Visual Studio 2022** (Desktop C++) and **CMake ≥ 3.20**.  
+**Visual Studio 2026** (generator `Visual Studio 18 2026`) is also supported and requires **CMake ≥ 4.2**.
 
 ```bat
 app\build.bat
@@ -125,11 +151,11 @@ The island implementation is in `app/island.cpp` and is compiled into `Dynamic I
   Always removes the app, shortcuts, and HKCU Run / StartupApproved.  
   Settings/runtime/logs under `%AppData%\DynamicIslandLux\` and `%LocalAppData%\DynamicIslandLux\`  
   are kept unless you check **Also delete my settings and user data** (off by default).  
-  Silent wipe: `unins000.exe /SILENT /DELETEUSERDATA=1`.
+  Silent wipe (Inno Setup): `unins000.exe /SILENT /DELETEUSERDATA=1` — same opt-in as the uninstall checkbox (`{param:DELETEUSERDATA|}` in `installer/DynamicIslandLux.iss`).
 - **Portable:** Exit from the tray, delete the exe folder, remove the Run value `DynamicIslandLux` if autostart was enabled, and delete the two folders above if you want them gone.
 
 ---
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) — Copyright (c) 2026 Averixor

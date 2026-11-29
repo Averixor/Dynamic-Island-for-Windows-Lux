@@ -76,8 +76,10 @@ The expanded player’s Like and Dislike buttons follow the active SMTC source. 
 - **`SetWindowCompositionAttribute` (WCA)** — недокументований API. На майбутніх збірках Win11 accent може зникнути без попередження. Fallback = backdrop `none`, не crash (Warn у лозі).
 - **LL-хук** `WH_MOUSE_LL` (mouse-wake) може блокуватись антивірусом/EDR. Caps/Num читаються через `GetAsyncKeyState` без `WH_KEYBOARD_LL`. Quick Lookup / Hide-Show = `RegisterHotKey` (`MOD_NOREPEAT`).
 - **Autostart** (`HKCU\…\Run` + `StartupApproved\Run`) — Group Policy може зробити toggle no-op. Disable у Task Manager зберігається. Інсталятор пише `--enable-autostart`; перший запуск без `settings.json` приймає вже існуючий Run. `StalePath` переписує шлях на поточний exe. Uninstall завжди видаляє обидва значення; папки `%AppData%\DynamicIslandLux\` / `%LocalAppData%\DynamicIslandLux\` чистяться лише якщо користувач позначив wipe (або `/DELETEUSERDATA=1`).
-- **`Local\` mutex** — per-session; у RDP з кількома сесіями кожна має свій екземпляр (свідомо).
+- **`Local\` mutex** — per-session; у RDP з кількома сесіями кожна має свій екземпляр (свідомо). GitHub may rename spaced downloads to `Dynamic.Island.Lux.exe`; that process still uses the same mutex, so `app\build.bat` closes it before smoke (intentional).
+- **Dual-monitor / dual-install** — automated release pass does not cover dual-monitor soak or a live 1.2.0→current dual-install update; verify manually when needed.
 - **Мінімальна ОС:** Win10 **1809+** (SMTC + WCA); Win11 для acrylic backdrop.
+- **Runtime:** Release links `/MT` — no Visual C++ redistributable required for portable or installed builds.
 
 ## Acceptance перед тегом (версія = `project(VERSION)` у `CMakeLists.txt`, зараз **1.2.3**)
 
