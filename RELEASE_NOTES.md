@@ -2,10 +2,10 @@
 
 Windows application release.
 
-- **Tag line:** `v1.2.1` (preparation — tag not created yet)
+- **Tag:** `v1.2.1`
 - **Date:** 2026-11-29
 
-These notes describe the prepared 1.2.1 artifacts. The git tag is the source of truth once it is created on the release commit; do not paste a commit hash here before tagging.
+The git tag is the source of truth for the release commit. Do not paste a commit hash here — editing the notes after the tag moves HEAD off the tag.
 
 ## Highlights since v1.2.0
 
@@ -43,7 +43,7 @@ The Win32 executable owns its process lifecycle, settings dialog, tray icon, aut
 
 ## Known limitations
 
-See `app/README.md` → **Known limitations**. Dual-monitor soak and live dual-install update from 1.2.0 are not part of this artifact-preparation pass.
+See `app/README.md` → **Known limitations**. Dual-monitor soak and live dual-install update from 1.2.0 were not validated as part of this release.
 
 ## Attachments (GitHub Release)
 
