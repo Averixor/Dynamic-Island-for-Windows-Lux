@@ -472,6 +472,36 @@ enum class ContourBorderMode {
     Auto,
     Borderless,
 };
+enum class PerformanceProfile {
+    PowerSaving,
+    Balanced,
+    Performance,
+};
+struct PerfTuning {
+    int autoFpsCap = 0;  // 0 = uncapped beyond monitor refresh
+    double continuousExpandedFps = 60.0;
+    double continuousCollapsedFps = 30.0;
+    double systemPollVisibleSec = 1.0;
+    double systemPollIdleSec = 5.0;
+    double batteryPollSec = 15.0;
+    double progressActiveSec = 1.0;
+    double progressIdleSec = 5.0;
+    double privacyPollSec = 2.0;
+    DWORD idleWaitMs = 1000;
+    DWORD mediaPlayingMs = 1200;
+    DWORD mediaIdleMs = 2500;
+};
+inline PerfTuning TuningFor(PerformanceProfile profile) {
+    switch (profile) {
+    case PerformanceProfile::PowerSaving:
+        return PerfTuning{30, 30.0, 15.0, 2.0, 10.0, 30.0, 2.0, 8.0, 4.0, 1500, 2000, 4000};
+    case PerformanceProfile::Performance:
+        return PerfTuning{0, 60.0, 30.0, 0.75, 5.0, 10.0, 1.0, 4.0, 1.5, 750, 800, 2000};
+    case PerformanceProfile::Balanced:
+    default:
+        return PerfTuning{0, 60.0, 30.0, 1.0, 5.0, 15.0, 1.0, 5.0, 2.0, 1000, 1200, 2500};
+    }
+}
 struct Settings {
     Position position = Position::TopCenter;
     int targetMonitor = 0;
@@ -485,6 +515,7 @@ struct Settings {
     AccentMode accentMode = AccentMode::Auto;
     D2D1_COLOR_F customAccent = D2D1::ColorF(0x4cc9f0);
     int targetFps = 0;
+    PerformanceProfile performanceProfile = PerformanceProfile::Balanced;
     AnimationStyle animationStyle = AnimationStyle::Smooth;
     ProgressStyle progressStyle = ProgressStyle::Slim;
     bool expandedMediaAnim = false;
@@ -525,6 +556,7 @@ struct Settings {
     bool weather = true;
     bool calendarModule = true;
     std::wstring weatherCity;
+    bool weatherAllowIpLocation = false;
     bool weatherFahrenheit = false;
     bool lyrics = false;
     bool karaokeLyrics = true;
@@ -993,6 +1025,23 @@ HANDLE g_notificationThread = nullptr;
 HANDLE g_bluetoothThread = nullptr;
 std::atomic<bool> g_running = false;
 std::atomic<bool> g_mediaLikeBridgeRun{false};
+std::atomic<bool> g_lyricsCacheClearRequested{false};
+std::atomic<bool> g_lookupCacheClearRequested{false};
+std::atomic<uint64_t> g_lookupRequestSeq{0};
+std::atomic<uint64_t> g_weatherFetchGeneration{0};
+
+// Network owners for in-flight WinHTTP abort (module off / settings / shutdown / superseded).
+enum class HttpOwner : int {
+    Weather = 0,
+    Lyrics = 1,
+    Lookup = 2,
+    Count
+};
+namespace NetHttp {
+void AbortOwner(HttpOwner owner);
+void AbortAll();
+}
+void ClearQuickLookupCache();
 
 // Short-lived asynchronous actions must not outlive the application.
 // Keeping their thread handles here lets shutdown join every task before unload.
@@ -1025,14 +1074,7 @@ struct WinRtMta {
     WinRtMta(const WinRtMta&) = delete;
     WinRtMta& operator=(const WinRtMta&) = delete;
 };
-void LaunchBackgroundTask(std::function<void()> task) {
-    std::lock_guard<std::mutex> lock(g_backgroundTasksMutex);
-    if (!g_acceptBackgroundTasks) {
-        return;
-    }
-
-    // Reap completed tasks before adding another one so repeated media or
-    // notification actions cannot grow the thread-handle list indefinitely.
+void ReapFinishedBackgroundTasksLocked() {
     auto it = g_backgroundTasks.begin();
     while (it != g_backgroundTasks.end()) {
         if (it->finished->load(std::memory_order_acquire)) {
@@ -1044,6 +1086,17 @@ void LaunchBackgroundTask(std::function<void()> task) {
             ++it;
         }
     }
+}
+
+void LaunchBackgroundTask(std::function<void()> task) {
+    std::lock_guard<std::mutex> lock(g_backgroundTasksMutex);
+    if (!g_acceptBackgroundTasks) {
+        return;
+    }
+
+    // Reap completed tasks before adding another one so repeated media or
+    // notification actions cannot grow the thread-handle list indefinitely.
+    ReapFinishedBackgroundTasksLocked();
 
     auto finished = std::make_shared<std::atomic<bool>>(false);
     std::thread worker(
@@ -2892,10 +2945,21 @@ inline BOOL CALLBACK MonitorEnumProc(HMONITOR hMonitor, HDC, LPRECT, LPARAM dwDa
     return TRUE;
 }
 namespace {
-    std::mutex g_monitorCacheMutex;
-    int g_cachedTargetMonitor = -1;
-    HMONITOR g_cachedTargetHmonitor = nullptr;
+std::mutex g_monitorCacheMutex;
+int g_cachedTargetMonitor = -1;
+HMONITOR g_cachedTargetHmonitor = nullptr;
+HMONITOR g_cursorMonCommitted = nullptr;
+HMONITOR g_cursorMonPending = nullptr;
+ULONGLONG g_cursorMonPendingSince = 0;
+
+bool MonitorHandleAlive(HMONITOR monitor) {
+    if (!monitor) {
+        return false;
+    }
+    MONITORINFO mi = {sizeof(mi)};
+    return GetMonitorInfoW(monitor, &mi) != FALSE;
 }
+}  // namespace
 
 inline void InvalidateMonitorCache() {
     std::lock_guard lock(g_monitorCacheMutex);
@@ -2903,34 +2967,41 @@ inline void InvalidateMonitorCache() {
     g_cachedTargetHmonitor = nullptr;
 }
 
+inline void InvalidateCursorMonitorHysteresis() {
+    g_cursorMonCommitted = nullptr;
+    g_cursorMonPending = nullptr;
+    g_cursorMonPendingSince = 0;
+}
+
 inline HMONITOR GetCursorMonitorWithHysteresis() {
     POINT pt = {};
     GetCursorPos(&pt);
     HMONITOR underCursor = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-    static HMONITOR s_committed = nullptr;
-    static HMONITOR s_pending = nullptr;
-    static ULONGLONG s_pendingSince = 0;
     constexpr ULONGLONG kHysteresisMs = 250;
-    if (!s_committed) {
-        s_committed = underCursor;
-        s_pending = underCursor;
-        s_pendingSince = GetTickCount64();
-        return s_committed;
+    // Drop stale handles after unplug so we do not wait out hysteresis on a dead HMONITOR.
+    if (g_cursorMonCommitted && !MonitorHandleAlive(g_cursorMonCommitted)) {
+        InvalidateCursorMonitorHysteresis();
     }
-    if (underCursor == s_committed) {
-        s_pending = underCursor;
-        s_pendingSince = GetTickCount64();
-        return s_committed;
+    if (!g_cursorMonCommitted) {
+        g_cursorMonCommitted = underCursor;
+        g_cursorMonPending = underCursor;
+        g_cursorMonPendingSince = GetTickCount64();
+        return g_cursorMonCommitted;
     }
-    if (underCursor != s_pending) {
-        s_pending = underCursor;
-        s_pendingSince = GetTickCount64();
-        return s_committed;
+    if (underCursor == g_cursorMonCommitted) {
+        g_cursorMonPending = underCursor;
+        g_cursorMonPendingSince = GetTickCount64();
+        return g_cursorMonCommitted;
     }
-    if (GetTickCount64() - s_pendingSince >= kHysteresisMs) {
-        s_committed = s_pending;
+    if (underCursor != g_cursorMonPending) {
+        g_cursorMonPending = underCursor;
+        g_cursorMonPendingSince = GetTickCount64();
+        return g_cursorMonCommitted;
     }
-    return s_committed ? s_committed : underCursor;
+    if (GetTickCount64() - g_cursorMonPendingSince >= kHysteresisMs) {
+        g_cursorMonCommitted = g_cursorMonPending;
+    }
+    return g_cursorMonCommitted ? g_cursorMonCommitted : underCursor;
 }
 
 inline HMONITOR GetAnchorMonitorFor(int targetMonitor) {
@@ -3115,6 +3186,18 @@ void LoadSettings() {
             next.targetFps = 0;
         if (next.targetFps > 240)
             next.targetFps = 240;
+    }
+    {
+        const std::wstring perf =
+            GetStringSettingWithFallback(L"General.PerformanceProfile", L"Animations.PerformanceProfile");
+        if (EqualsNoCase(perf, L"power-saving") || EqualsNoCase(perf, L"powersaving") ||
+            EqualsNoCase(perf, L"power_saving")) {
+            next.performanceProfile = PerformanceProfile::PowerSaving;
+        } else if (EqualsNoCase(perf, L"performance") || EqualsNoCase(perf, L"high")) {
+            next.performanceProfile = PerformanceProfile::Performance;
+        } else {
+            next.performanceProfile = PerformanceProfile::Balanced;
+        }
     }
     const std::wstring styleStr = GetStringSettingWithFallback(L"Animations.AnimationStyle", L"Appearance.AnimationStyle");
     if (EqualsNoCase(styleStr, L"default")) {
@@ -3396,6 +3479,7 @@ void LoadSettings() {
     next.showMetricText = AppSettingGetInt(L"Modules.ShowMetricText") != 0;
     next.weather = AppSettingGetInt(L"Modules.Weather") != 0;
     next.weatherCity = GetStringSettingWithFallback(L"Modules.WeatherCity", L"Weather.WeatherCity", L"CalendarWeather.WeatherCity");
+    next.weatherAllowIpLocation = AppSettingGetInt(L"Modules.WeatherAllowIpLocation") != 0;
     next.weatherFahrenheit = AppSettingGetInt(L"Modules.WeatherFahrenheit") != 0;
     next.lyrics = AppSettingGetInt(L"Modules.Lyrics") != 0;
     next.karaokeLyrics = AppSettingGetInt(L"Modules.KaraokeLyrics") != 0;
@@ -3658,7 +3742,9 @@ void LoadSettings() {
         next.privacyDotsEnabled = defaults.privacyDotsEnabled;
         next.privacyDotPulsing = defaults.privacyDotPulsing;
         next.weather = defaults.weather;
+        next.weatherAllowIpLocation = defaults.weatherAllowIpLocation;
         next.calendarModule = defaults.calendarModule;
+        next.performanceProfile = defaults.performanceProfile;
         next.lyrics = defaults.lyrics;
         next.karaokeLyrics = defaults.karaokeLyrics;
         next.karaokeLetterGlow = defaults.karaokeLetterGlow;
@@ -3709,7 +3795,11 @@ void LoadSettings() {
         next.use24HourClock = defaults.use24HourClock;
     }
     next.sizeScale = next.baseSizeScale;
-    bool cityChanged = false;
+    bool weatherFetchChanged = false;
+    bool weatherDisabled = false;
+    bool lyricsNetworkDisabled = false;
+    bool lyricsCacheTurnedOff = false;
+    bool quickLookupDisabled = false;
     bool hotkeySettingChanged = false;
     bool backdropChanged = false;
     bool capsLockChanged = false;
@@ -3717,7 +3807,20 @@ void LoadSettings() {
     const bool nextUnhideOnHover = next.unhideOnHover;
     {
         std::lock_guard lock(g_settingsMutex);
-        cityChanged = next.weatherCity != g_settings.weatherCity;
+        weatherFetchChanged =
+            next.weatherCity != g_settings.weatherCity ||
+            next.weatherAllowIpLocation != g_settings.weatherAllowIpLocation ||
+            next.weather != g_settings.weather ||
+            next.weatherFahrenheit != g_settings.weatherFahrenheit;
+        weatherDisabled = g_settings.weather && !next.weather;
+        const bool prevLyricsNet =
+            (g_settings.lyrics || g_settings.collapsedLyrics || g_settings.mediaTabLyrics) &&
+            g_settings.media;
+        const bool nextLyricsNet =
+            (next.lyrics || next.collapsedLyrics || next.mediaTabLyrics) && next.media;
+        lyricsNetworkDisabled = prevLyricsNet && !nextLyricsNet;
+        lyricsCacheTurnedOff = g_settings.lyricsCache && !next.lyricsCache;
+        quickLookupDisabled = g_settings.quickLookup && !next.quickLookup;
         capsLockChanged = next.capsLock != g_settings.capsLock;
         hotkeySettingChanged =
             next.hideShowHotkeyEnabled != g_settings.hideShowHotkeyEnabled ||
@@ -3740,8 +3843,30 @@ void LoadSettings() {
     g_unhideOnHoverEnabled.store(nextUnhideOnHover, std::memory_order_relaxed);
     g_layoutDirty = true;
     SyncMediaLikeBridge();
-    if (cityChanged && g_settingsChangedEvent) {
-        SetEvent(g_settingsChangedEvent);
+    if (weatherFetchChanged) {
+        g_weatherFetchGeneration.fetch_add(1, std::memory_order_acq_rel);
+        if (g_settingsChangedEvent) {
+            SetEvent(g_settingsChangedEvent);
+        }
+    }
+    if (weatherDisabled || weatherFetchChanged) {
+        NetHttp::AbortOwner(HttpOwner::Weather);
+    }
+    if (lyricsNetworkDisabled) {
+        NetHttp::AbortOwner(HttpOwner::Lyrics);
+    }
+    if (lyricsCacheTurnedOff) {
+        g_lyricsCacheClearRequested.store(true, std::memory_order_release);
+    }
+    if (quickLookupDisabled) {
+        NetHttp::AbortOwner(HttpOwner::Lookup);
+        g_lookupCacheClearRequested.store(true, std::memory_order_release);
+        ClearQuickLookupCache();
+        {
+            std::lock_guard lock(g_stateMutex);
+            g_state.lookup.active = false;
+            ++g_lookupRequestSeq;
+        }
     }
     if (capsLockChanged) {
         NotifyKeyboardThreadSettingChanged();
@@ -4035,6 +4160,8 @@ namespace DwmBackdrop {
     void PlaceSlot(Slot& s, HWND prev, int x, int y, int w, int h, int radius, int lift,
                    bool wantTopMost, int accentState, DWORD accentColor) {
         EnsureTopMost(s, wantTopMost);
+        const bool sizeOrRegionChanged =
+            w != s.w || h != s.h || radius != s.radius || lift != s.lift || !s.visible;
         UpdateRegion(s, w, h, radius, lift);
         const bool moved = x != s.x || y != s.y || w != s.w || h != s.h;
         const bool stacked = GetWindow(prev, GW_HWNDNEXT) == s.hwnd;
@@ -4045,8 +4172,11 @@ namespace DwmBackdrop {
             if (!s.visible)
                 flags |= SWP_SHOWWINDOW;
             SetWindowPos(s.hwnd, prev, x, y, w, h, flags);
-            // Some Win11 builds drop WCA accent after SetWindowPos — force re-apply.
-            s.accentState = -1;
+            // Win11 can drop WCA accent after a size/region change. Pure moves during
+            // spring animation must NOT re-apply acrylic — that is visible flicker.
+            if (sizeOrRegionChanged) {
+                s.accentState = -1;
+            }
         }
         ApplyAccent(s, accentState, accentColor);
         s.x = x;
@@ -4258,12 +4388,28 @@ void ApplyHideShowHotkey() {
 }
 RECT GetAnchorWorkRectFor(int targetMonitor, HMONITOR* outMonitor = nullptr) {
     HMONITOR selectedMonitor = GetAnchorMonitorFor(targetMonitor);
+    MONITORINFO mi = {sizeof(mi)};
+    if (!selectedMonitor || !GetMonitorInfoW(selectedMonitor, &mi)) {
+        // Monitor disconnect / stale HMONITOR — fall back to primary work area.
+        InvalidateMonitorCache();
+        POINT pt = {0, 0};
+        selectedMonitor = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
+        mi = {sizeof(mi)};
+        if (!selectedMonitor || !GetMonitorInfoW(selectedMonitor, &mi)) {
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, &mi.rcWork, 0);
+        }
+    }
     if (outMonitor) {
         *outMonitor = selectedMonitor;
     }
-    MONITORINFO mi = {sizeof(mi)};
-    GetMonitorInfoW(selectedMonitor, &mi);
     return mi.rcWork;
+}
+void ReclampLiveIslandOffsetsToWorkArea() {
+    // Monitor disconnect / DPI / work-area change — keep drag offsets on-screen.
+    std::lock_guard lock(g_settingsMutex);
+    ClampIslandDragOffsets(g_settings, &g_settings.offsetX, &g_settings.offsetY);
+    g_layoutDirty = true;
+    g_dockCacheValid.store(false, std::memory_order_release);
 }
 void ClampIslandDragOffsets(const Settings& settings, int* offsetX, int* offsetY) {
     if (!offsetX || !offsetY) {
@@ -4460,11 +4606,19 @@ StageLayout ComputeStageLayout(const Settings& settings, float pillW, float pill
     return s;
 }
 void ApplyOverlayZOrder(HWND hwnd, int width, int height, bool alwaysOnTop) {
+    UNREFERENCED_PARAMETER(width);
+    UNREFERENCED_PARAMETER(height);
     HWND zOrder = alwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST;
     const bool yieldToClipUi = Backdrop::ClipUiActiveCached();
-    SetWindowPos(hwnd, yieldToClipUi ? nullptr : zOrder, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER |
-                     (yieldToClipUi ? SWP_NOZORDER : SWP_SHOWWINDOW));
+    // Avoid SWP_SHOWWINDOW on an already-visible island — it can flash layered content.
+    const bool needShow = !yieldToClipUi && hwnd && !IsWindowVisible(hwnd);
+    UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+    if (yieldToClipUi) {
+        flags |= SWP_NOZORDER;
+    } else if (needShow) {
+        flags |= SWP_SHOWWINDOW;
+    }
+    SetWindowPos(hwnd, yieldToClipUi ? nullptr : zOrder, 0, 0, 0, 0, flags);
     if (!yieldToClipUi) {
         DwmBackdrop::EnsureBehind(hwnd);
     }
@@ -6407,7 +6561,9 @@ DWORD WINAPI MediaThreadProc(void*) {
         }
         HANDLE mediaWaits[2] = {g_stopEvent, g_mediaRefreshEvent};
         // Playing needs smoother timeline; idle/paused SMTC can poll slower.
-        const DWORD mediaWaitMs = next.available && next.playing ? 1200 : 2500;
+        const PerfTuning mediaTune = TuningFor(GetSettingsCopy().performanceProfile);
+        const DWORD mediaWaitMs =
+            next.available && next.playing ? mediaTune.mediaPlayingMs : mediaTune.mediaIdleMs;
         WaitForMultipleObjects(g_mediaRefreshEvent ? 2 : 1, mediaWaits, FALSE, mediaWaitMs);
     }
     manager = nullptr;
@@ -7051,68 +7207,335 @@ struct HttpResult {
     bool ok = false;
     DWORD status = 0;
     std::string body;
+    bool cancelled = false;
+    bool tooLarge = false;
     bool IsDefinitive() const {
+        if (cancelled || tooLarge) {
+            return false;
+        }
         return ok && ((status == 200 && !body.empty()) || status == 404);
     }
+    bool ShouldRetry() const {
+        if (cancelled || tooLarge) {
+            return false;
+        }
+        if (!ok) {
+            return true;
+        }
+        if (status == 408 || status == 425 || status == 429) {
+            return true;
+        }
+        if (status >= 500 && status <= 599) {
+            return true;
+        }
+        return false;
+    }
 };
-HttpResult HttpGetEx(const wchar_t* host, const wchar_t* path, bool https, const wchar_t* userAgent) {
+struct HttpGetOptions {
+    HttpOwner owner = HttpOwner::Lookup;
+    size_t maxBodyBytes = 1024u * 1024u;
+    int maxAttempts = 2;
+    DWORD resolveTimeoutMs = 5000;
+    DWORD connectTimeoutMs = 5000;
+    DWORD sendTimeoutMs = 8000;
+    DWORD receiveTimeoutMs = 12000;
+    HANDLE cancelEvent = nullptr;
+    std::function<bool()> shouldCancel;
+};
+namespace NetHttp {
+struct Handles {
+    std::mutex mu;
+    HINTERNET session = nullptr;
+    HINTERNET connect = nullptr;
+    HINTERNET request = nullptr;
+    bool aborted = false;
+
+    bool Aborted() {
+        std::lock_guard lock(mu);
+        return aborted;
+    }
+    void Abort() {
+        HINTERNET closeRequest = nullptr;
+        HINTERNET closeConnect = nullptr;
+        HINTERNET closeSession = nullptr;
+        {
+            std::lock_guard lock(mu);
+            aborted = true;
+            closeRequest = request;
+            request = nullptr;
+            closeConnect = connect;
+            connect = nullptr;
+            closeSession = session;
+            session = nullptr;
+        }
+        if (closeRequest) {
+            WinHttpCloseHandle(closeRequest);
+        }
+        if (closeConnect) {
+            WinHttpCloseHandle(closeConnect);
+        }
+        if (closeSession) {
+            WinHttpCloseHandle(closeSession);
+        }
+    }
+    bool AdoptSession(HINTERNET h) {
+        std::lock_guard lock(mu);
+        if (aborted) {
+            return false;
+        }
+        session = h;
+        return true;
+    }
+    bool AdoptConnect(HINTERNET h) {
+        std::lock_guard lock(mu);
+        if (aborted) {
+            return false;
+        }
+        connect = h;
+        return true;
+    }
+    bool AdoptRequest(HINTERNET h) {
+        std::lock_guard lock(mu);
+        if (aborted) {
+            return false;
+        }
+        request = h;
+        return true;
+    }
+    HINTERNET RequestHandle() {
+        std::lock_guard lock(mu);
+        return request;
+    }
+    void Release() {
+        Abort();
+    }
+};
+std::mutex g_registryMu;
+std::vector<std::shared_ptr<Handles>> g_active[static_cast<int>(HttpOwner::Count)];
+
+void Register(HttpOwner owner, const std::shared_ptr<Handles>& handles) {
+    const int idx = static_cast<int>(owner);
+    if (idx < 0 || idx >= static_cast<int>(HttpOwner::Count) || !handles) {
+        return;
+    }
+    std::lock_guard lock(g_registryMu);
+    g_active[idx].push_back(handles);
+}
+void Unregister(HttpOwner owner, const std::shared_ptr<Handles>& handles) {
+    const int idx = static_cast<int>(owner);
+    if (idx < 0 || idx >= static_cast<int>(HttpOwner::Count) || !handles) {
+        return;
+    }
+    std::lock_guard lock(g_registryMu);
+    auto& list = g_active[idx];
+    list.erase(std::remove(list.begin(), list.end(), handles), list.end());
+}
+void AbortOwner(HttpOwner owner) {
+    const int idx = static_cast<int>(owner);
+    if (idx < 0 || idx >= static_cast<int>(HttpOwner::Count)) {
+        return;
+    }
+    std::vector<std::shared_ptr<Handles>> copy;
+    {
+        std::lock_guard lock(g_registryMu);
+        copy = g_active[idx];
+    }
+    for (const auto& handles : copy) {
+        if (handles) {
+            handles->Abort();
+        }
+    }
+}
+void AbortAll() {
+    for (int i = 0; i < static_cast<int>(HttpOwner::Count); ++i) {
+        AbortOwner(static_cast<HttpOwner>(i));
+    }
+}
+}  // namespace NetHttp
+
+bool HttpShouldCancel(const HttpGetOptions& opt) {
+    if (!g_running.load(std::memory_order_acquire)) {
+        return true;
+    }
+    if (g_stopEvent && WaitForSingleObject(g_stopEvent, 0) != WAIT_TIMEOUT) {
+        return true;
+    }
+    if (opt.cancelEvent && WaitForSingleObject(opt.cancelEvent, 0) != WAIT_TIMEOUT) {
+        return true;
+    }
+    if (opt.shouldCancel && opt.shouldCancel()) {
+        return true;
+    }
+    return false;
+}
+
+HttpResult HttpGetOnce(const wchar_t* host, const wchar_t* path, bool https,
+                       const wchar_t* userAgent, const HttpGetOptions& opt) {
     HttpResult result;
+    if (!host || !path || !userAgent) {
+        return result;
+    }
+    if (HttpShouldCancel(opt)) {
+        result.cancelled = true;
+        return result;
+    }
+    auto handles = std::make_shared<NetHttp::Handles>();
+    NetHttp::Register(opt.owner, handles);
+    const auto finish = [&](HttpResult value) {
+        NetHttp::Unregister(opt.owner, handles);
+        handles->Release();
+        return value;
+    };
     HINTERNET hSession = WinHttpOpen(userAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!hSession) {
-        return result;
+        return finish(result);
     }
-    WinHttpSetTimeouts(hSession, 8000, 8000, 10000, 15000);
-    HINTERNET hConnect = WinHttpConnect(hSession, host,
-                                        https ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT, 0);
-    if (hConnect) {
-        HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"GET", path, nullptr, WINHTTP_NO_REFERER,
-                                                WINHTTP_DEFAULT_ACCEPT_TYPES,
-                                                https ? WINHTTP_FLAG_SECURE : 0);
-        if (hRequest) {
-            if (WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-                                   WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-                WinHttpReceiveResponse(hRequest, nullptr)) {
-                DWORD status = 0;
-                DWORD statusSize = sizeof(status);
-                if (WinHttpQueryHeaders(hRequest,
-                                        WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                                        WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
-                                        WINHTTP_NO_HEADER_INDEX)) {
-                    bool readOk = true;
-                    for (;;) {
-                        DWORD size = 0;
-                        if (!WinHttpQueryDataAvailable(hRequest, &size)) {
-                            readOk = false;
-                            break;
-                        }
-                        if (size == 0) {
-                            break;
-                        }
-                        std::vector<char> buffer(size);
-                        DWORD downloaded = 0;
-                        if (!WinHttpReadData(hRequest, buffer.data(), size, &downloaded)) {
-                            readOk = false;
-                            break;
-                        }
-                        result.body.append(buffer.data(), downloaded);
-                        if (result.body.size() > 4u * 1024u * 1024u) {
-                            readOk = false;
-                            break;
-                        }
-                    }
-                    if (readOk) {
-                        result.ok = true;
-                        result.status = status;
-                    }
-                }
-            }
-            WinHttpCloseHandle(hRequest);
-        }
+    if (!handles->AdoptSession(hSession)) {
+        WinHttpCloseHandle(hSession);
+        result.cancelled = true;
+        return finish(result);
+    }
+    WinHttpSetTimeouts(hSession, opt.resolveTimeoutMs, opt.connectTimeoutMs, opt.sendTimeoutMs,
+                       opt.receiveTimeoutMs);
+    if (HttpShouldCancel(opt) || handles->Aborted()) {
+        result.cancelled = true;
+        return finish(result);
+    }
+    HINTERNET hConnect =
+        WinHttpConnect(hSession, host,
+                       https ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT, 0);
+    if (!hConnect) {
+        return finish(result);
+    }
+    if (!handles->AdoptConnect(hConnect)) {
         WinHttpCloseHandle(hConnect);
+        result.cancelled = true;
+        return finish(result);
     }
-    WinHttpCloseHandle(hSession);
-    return result;
+    if (HttpShouldCancel(opt) || handles->Aborted()) {
+        result.cancelled = true;
+        return finish(result);
+    }
+    HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"GET", path, nullptr, WINHTTP_NO_REFERER,
+                                            WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                            https ? WINHTTP_FLAG_SECURE : 0);
+    if (!hRequest) {
+        return finish(result);
+    }
+    if (!handles->AdoptRequest(hRequest)) {
+        WinHttpCloseHandle(hRequest);
+        result.cancelled = true;
+        return finish(result);
+    }
+    if (HttpShouldCancel(opt) || handles->Aborted()) {
+        result.cancelled = true;
+        return finish(result);
+    }
+    const BOOL sent =
+        WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0,
+                           0, 0);
+    if (!sent || handles->Aborted() || HttpShouldCancel(opt)) {
+        result.cancelled = handles->Aborted() || HttpShouldCancel(opt);
+        return finish(result);
+    }
+    if (!WinHttpReceiveResponse(hRequest, nullptr) || handles->Aborted() ||
+        HttpShouldCancel(opt)) {
+        result.cancelled = handles->Aborted() || HttpShouldCancel(opt);
+        return finish(result);
+    }
+    DWORD status = 0;
+    DWORD statusSize = sizeof(status);
+    if (!WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                             WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
+                             WINHTTP_NO_HEADER_INDEX)) {
+        result.cancelled = handles->Aborted() || HttpShouldCancel(opt);
+        return finish(result);
+    }
+    bool readOk = true;
+    for (;;) {
+        if (handles->Aborted() || HttpShouldCancel(opt)) {
+            result.cancelled = true;
+            readOk = false;
+            break;
+        }
+        DWORD size = 0;
+        HINTERNET liveRequest = handles->RequestHandle();
+        if (!liveRequest || !WinHttpQueryDataAvailable(liveRequest, &size)) {
+            result.cancelled = handles->Aborted() || HttpShouldCancel(opt);
+            readOk = false;
+            break;
+        }
+        if (size == 0) {
+            break;
+        }
+        if (result.body.size() + static_cast<size_t>(size) > opt.maxBodyBytes) {
+            result.tooLarge = true;
+            readOk = false;
+            AppLog(L"HTTP: response from %s exceeded %zu byte cap", host, opt.maxBodyBytes);
+            break;
+        }
+        std::vector<char> buffer(size);
+        DWORD downloaded = 0;
+        if (!WinHttpReadData(liveRequest, buffer.data(), size, &downloaded)) {
+            result.cancelled = handles->Aborted() || HttpShouldCancel(opt);
+            readOk = false;
+            break;
+        }
+        if (downloaded == 0) {
+            break;
+        }
+        result.body.append(buffer.data(), downloaded);
+        if (result.body.size() > opt.maxBodyBytes) {
+            result.tooLarge = true;
+            readOk = false;
+            result.body.clear();
+            AppLog(L"HTTP: response from %s exceeded %zu byte cap", host, opt.maxBodyBytes);
+            break;
+        }
+    }
+    if (readOk) {
+        result.ok = true;
+        result.status = status;
+    }
+    return finish(result);
+}
+
+HttpResult HttpGetEx(const wchar_t* host, const wchar_t* path, bool https, const wchar_t* userAgent,
+                     const HttpGetOptions& opt) {
+    HttpResult last;
+    const int attempts = std::max(1, std::min(opt.maxAttempts, 3));
+    for (int attempt = 1; attempt <= attempts; ++attempt) {
+        if (HttpShouldCancel(opt)) {
+            last.cancelled = true;
+            return last;
+        }
+        last = HttpGetOnce(host, path, https, userAgent, opt);
+        if (last.cancelled || last.IsDefinitive() || !last.ShouldRetry() || attempt >= attempts) {
+            return last;
+        }
+        const DWORD backoffMs = (attempt == 1) ? 350u : 900u;
+        if (opt.cancelEvent) {
+            HANDLE events[] = {g_stopEvent, opt.cancelEvent};
+            const DWORD wait = WaitForMultipleObjects(2, events, FALSE, backoffMs);
+            if (wait != WAIT_TIMEOUT) {
+                last.cancelled = true;
+                return last;
+            }
+        } else if (g_stopEvent) {
+            if (WaitForSingleObject(g_stopEvent, backoffMs) != WAIT_TIMEOUT) {
+                last.cancelled = true;
+                return last;
+            }
+        } else {
+            Sleep(backoffMs);
+        }
+        if (opt.shouldCancel && opt.shouldCancel()) {
+            last.cancelled = true;
+            return last;
+        }
+    }
+    return last;
 }
 std::wstring PercentEncodeUtf8(const std::wstring& text) {
     const int bytes = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, nullptr, 0, nullptr, nullptr);
@@ -7212,33 +7635,91 @@ std::wstring WeatherLangQuery() {
 // wttr.in JSON. Failures keep the last good WeatherSnapshot.
 DWORD WINAPI WeatherThreadProc(void*) {
     WaitForSingleObject(g_stopEvent, 3000);
+    std::wstring lastSuccessKey;
+    double lastSuccessAt = 0.0;
     while (WaitForSingleObject(g_stopEvent, 0) == WAIT_TIMEOUT) {
         std::wstring cityOverride;
         bool isFahrenheit = false;
         bool weatherEnabled = true;
+        bool allowIpLocation = false;
         {
             std::lock_guard lock(g_settingsMutex);
             weatherEnabled = g_settings.weather;
             cityOverride = g_settings.weatherCity;
             isFahrenheit = g_settings.weatherFahrenheit;
+            allowIpLocation = g_settings.weatherAllowIpLocation;
         }
         if (!weatherEnabled) {
-            WaitForSingleObject(g_stopEvent, 2000);
+            lastSuccessKey.clear();
+            lastSuccessAt = 0.0;
+            HANDLE idleEvents[] = {g_stopEvent, g_settingsChangedEvent};
+            WaitForMultipleObjects(2, idleEvents, FALSE, 2000);
+            continue;
+        }
+        if (cityOverride.empty() && !allowIpLocation) {
+            // Do not call wttr.in bare "/" — that geolocates via the client IP.
+            static bool s_loggedIpBlock = false;
+            if (!s_loggedIpBlock) {
+                s_loggedIpBlock = true;
+                AppLog(L"Weather: city blank and IP location disabled — waiting for city or consent.");
+            }
+            lastSuccessKey.clear();
+            lastSuccessAt = 0.0;
+            HANDLE idleEvents[] = {g_stopEvent, g_settingsChangedEvent};
+            WaitForMultipleObjects(2, idleEvents, FALSE, 30000);
             continue;
         }
         const std::wstring weatherLang = WeatherLangQuery();
+        const std::wstring requestKey =
+            cityOverride + L"|" + weatherLang + L"|" + (isFahrenheit ? L"F" : L"C") + L"|" +
+            (allowIpLocation ? L"1" : L"0");
+        constexpr double kWeatherCacheTtlSec = 12.0 * 60.0;
+        if (!lastSuccessKey.empty() && lastSuccessKey == requestKey &&
+            (NowSeconds() - lastSuccessAt) < kWeatherCacheTtlSec) {
+            bool haveCached = false;
+            {
+                std::lock_guard lock(g_stateMutex);
+                haveCached = g_state.weather.hasData;
+            }
+            if (haveCached) {
+                LuxLog(LuxLogLevel::Debug, L"Weather: cache hit (skipping network)");
+                HANDLE idleEvents[] = {g_stopEvent, g_settingsChangedEvent};
+                const DWORD waitMs = static_cast<DWORD>(
+                    std::max(5.0, kWeatherCacheTtlSec - (NowSeconds() - lastSuccessAt)) * 1000.0);
+                WaitForMultipleObjects(2, idleEvents, FALSE, waitMs);
+                continue;
+            }
+        }
         std::wstring url = L"/?format=j1&lang=" + weatherLang;
         if (!cityOverride.empty()) {
             const std::wstring encodedCity = PercentEncodeUtf8(cityOverride);
             if (!encodedCity.empty()) {
                 url = L"/" + encodedCity + L"?format=j1&lang=" + weatherLang;
             }
+        } else {
+            // Explicit IP consent: bare path lets wttr.in infer location.
+            LuxLog(LuxLogLevel::Debug, L"Weather: IP location consented (blank city)");
         }
         LuxLog(LuxLogLevel::Debug, L"Weather: requesting wttr.in %s", url.c_str());
-        const HttpResult weatherHttp = HttpGetEx(L"wttr.in", url.c_str(), true, L"DynamicIsland/1.0");
+        const uint64_t fetchGen = g_weatherFetchGeneration.load(std::memory_order_acquire);
+        HttpGetOptions weatherOpt;
+        weatherOpt.owner = HttpOwner::Weather;
+        weatherOpt.maxBodyBytes = 2u * 1024u * 1024u;
+        weatherOpt.maxAttempts = 2;
+        weatherOpt.shouldCancel = [fetchGen]() {
+            return g_weatherFetchGeneration.load(std::memory_order_acquire) != fetchGen;
+        };
+        const HttpResult weatherHttp =
+            HttpGetEx(L"wttr.in", url.c_str(), true, L"DynamicIsland/1.0", weatherOpt);
         std::string wRes;
-        if (weatherHttp.ok && weatherHttp.status == 200) {
+        if (weatherHttp.cancelled) {
+            AppLog(L"Weather: request cancelled");
+        } else if (weatherHttp.tooLarge) {
+            AppLog(L"Weather: response too large — discarded");
+        } else if (weatherHttp.ok && weatherHttp.status == 200) {
             wRes = weatherHttp.body;
+        } else if (weatherHttp.ok) {
+            AppLog(L"Weather: HTTP status %lu (non-success)", weatherHttp.status);
         } else {
             AppLog(L"Weather: HttpGetEx failed (ok=%d status=%lu)", weatherHttp.ok ? 1 : 0,
                    weatherHttp.status);
@@ -7341,8 +7822,10 @@ DWORD WINAPI WeatherThreadProc(void*) {
                 g_state.weather.humidity = humidity;
                 g_state.weather.feelsLike = feelsLike;
                 g_state.weather.lastUpdated = NowSeconds();
+                lastSuccessKey = requestKey;
+                lastSuccessAt = g_state.weather.lastUpdated;
             }
-        } else {
+        } else if (!weatherHttp.cancelled && !weatherHttp.tooLarge) {
             AppLog(L"Weather: HttpGet returned empty response.");
         }
         static const DWORD kBackoffMs[] = {60 * 1000, 2 * 60 * 1000, 5 * 60 * 1000, 15 * 60 * 1000};
@@ -7351,6 +7834,9 @@ DWORD WINAPI WeatherThreadProc(void*) {
         if (weatherCommitted) {
             backoffIndex = 0;
             waitMs = 15 * 60 * 1000;
+        } else if (weatherHttp.cancelled) {
+            backoffIndex = 0;
+            waitMs = 500;
         } else {
             waitMs = kBackoffMs[backoffIndex];
             if (backoffIndex + 1 < ARRAYSIZE(kBackoffMs)) {
@@ -7364,6 +7850,8 @@ DWORD WINAPI WeatherThreadProc(void*) {
         }
         if (waitResult == WAIT_OBJECT_0 + 1) {
             backoffIndex = 0;
+            lastSuccessKey.clear();
+            lastSuccessAt = 0.0;
         }
     }
     return 0;
@@ -7583,7 +8071,6 @@ std::vector<LyricsLine> ParsePlainLyrics(const std::wstring& text) {
     }
     return lines;
 }
-std::atomic<bool> g_lyricsCacheClearRequested{false};
 std::atomic<bool> g_lyricsCacheCountsValid{false};
 std::atomic<int> g_lyricsCacheFileCount{0};
 std::atomic<uint64_t> g_lyricsCacheBytes{0};
@@ -8438,23 +8925,40 @@ void ConsiderLyricsBody(const std::string& body, const std::wstring& wantTitle,
 }
 bool FetchLyricsFromLrclib(const std::wstring& title, const std::wstring& artist,
                            const std::wstring& album, int durationSec,
-                           LyricsPick* pick, bool* definitive) {
+                           LyricsPick* pick, bool* definitive,
+                           const std::function<bool()>& shouldCancel) {
     *definitive = true;
     const std::wstring cleanTitle = CleanLyricsTitle(title);
     const std::wstring mainArtist = PrimaryLyricsArtist(artist);
     const std::wstring searchTitle = cleanTitle.empty() ? title : cleanTitle;
     const std::wstring searchArtist = mainArtist.empty() ? artist : mainArtist;
     auto enc = [](const std::wstring& s) { return AsciiToWide(UrlEncodeComponent(s)); };
+    auto cancelled = [&]() {
+        return (shouldCancel && shouldCancel()) ||
+               (g_stopEvent && WaitForSingleObject(g_stopEvent, 0) != WAIT_TIMEOUT);
+    };
     auto request = [&](const std::wstring& path) -> HttpResult {
-        HttpResult r = HttpGetEx(L"lrclib.net", path.c_str(), true, kLyricsUserAgent);
-        if (!r.IsDefinitive()) {
-            if (WaitForSingleObject(g_stopEvent, 400) != WAIT_TIMEOUT)
-                return r;
-            r = HttpGetEx(L"lrclib.net", path.c_str(), true, kLyricsUserAgent);
+        if (cancelled()) {
+            HttpResult r;
+            r.cancelled = true;
+            return r;
         }
-        return r;
+        HttpGetOptions opt;
+        opt.owner = HttpOwner::Lyrics;
+        opt.maxBodyBytes = 1024u * 1024u;
+        opt.maxAttempts = 2;
+        opt.shouldCancel = shouldCancel;
+        return HttpGetEx(L"lrclib.net", path.c_str(), true, kLyricsUserAgent, opt);
     };
     auto handle = [&](const HttpResult& r, bool trusted) -> bool {
+        if (r.cancelled) {
+            *definitive = false;
+            return false;
+        }
+        if (r.tooLarge) {
+            *definitive = false;
+            return false;
+        }
         if (!r.IsDefinitive()) {
             *definitive = false;
             return false;
@@ -8474,6 +8978,10 @@ bool FetchLyricsFromLrclib(const std::wstring& title, const std::wstring& artist
         if (!handle(request(path), true))
             return pick->found;
     }
+    if (cancelled()) {
+        *definitive = false;
+        return pick->found;
+    }
     if (!haveSynced() && (searchTitle != title || searchArtist != artist)) {
         std::wstring path = L"/api/get?track_name=" + enc(searchTitle) + L"&artist_name=" + enc(searchArtist);
         if (durationSec > 0)
@@ -8481,10 +8989,18 @@ bool FetchLyricsFromLrclib(const std::wstring& title, const std::wstring& artist
         if (!handle(request(path), true))
             return pick->found;
     }
+    if (cancelled()) {
+        *definitive = false;
+        return pick->found;
+    }
     if (!haveSynced()) {
         const std::wstring path = L"/api/search?q=" + enc(searchTitle + L" " + searchArtist);
         if (!handle(request(path), false))
             return pick->found;
+    }
+    if (cancelled()) {
+        *definitive = false;
+        return pick->found;
     }
     if (!haveSynced()) {
         const std::wstring path = L"/api/search?track_name=" + enc(searchTitle);
@@ -8573,20 +9089,50 @@ DWORD WINAPI LyricsThreadProc(void*) {
             }
         }
         if (!sameTrack) {
+            NetHttp::AbortOwner(HttpOwner::Lyrics);
             std::lock_guard lock(g_stateMutex);
             g_state.lyrics = LyricsSnapshot{};
             g_state.lyrics.fetching = true;
             g_state.lyrics.matchedTitle = title;
             g_state.lyrics.matchedArtist = artist;
         }
+        if (!lyricsEnabled) {
+            NetHttp::AbortOwner(HttpOwner::Lyrics);
+            WaitForSingleObject(g_stopEvent, 500);
+            continue;
+        }
         const int durationSec = endTicks > 0 ? static_cast<int>(endTicks / 10000000.0 + 0.5) : 0;
         LuxLog(LuxLogLevel::Debug, L"Lyrics: requesting (attempt %d)", failCount + 1);
         LyricsPick pick;
         bool definitive = true;
-        FetchLyricsFromLrclib(title, artist, album, durationSec, &pick, &definitive);
+        const std::wstring fetchTitle = title;
+        const std::wstring fetchArtist = artist;
+        auto lyricsCancel = [&]() {
+            if (g_stopEvent && WaitForSingleObject(g_stopEvent, 0) != WAIT_TIMEOUT) {
+                return true;
+            }
+            bool enabled = true;
+            {
+                std::lock_guard lock(g_settingsMutex);
+                enabled = (g_settings.lyrics || g_settings.collapsedLyrics ||
+                           g_settings.mediaTabLyrics) &&
+                          g_settings.media;
+            }
+            if (!enabled) {
+                return true;
+            }
+            std::lock_guard lock(g_stateMutex);
+            return g_state.media.title != fetchTitle || g_state.media.artist != fetchArtist;
+        };
+        FetchLyricsFromLrclib(title, artist, album, durationSec, &pick, &definitive, lyricsCancel);
         LyricsSnapshot snap;
         snap.matchedTitle = title;
         snap.matchedArtist = artist;
+        if (lyricsCancel()) {
+            failCount = 0;
+            WaitForSingleObject(g_stopEvent, 200);
+            continue;
+        }
         if (pick.found) {
             snap.hasData = true;
             snap.synced = pick.synced;
@@ -8600,11 +9146,22 @@ DWORD WINAPI LyricsThreadProc(void*) {
         } else {
             ++failCount;
             static const double kBackoff[] = {4.0, 10.0, 30.0, 60.0};
-            retryAtSec = NowSeconds() + kBackoff[std::min<size_t>(failCount - 1, 3)];
-            snap.fetching = (failCount < 3);
-            snap.notFound = (failCount >= 3);
-            AppLog(L"Lyrics: request FAILED for %s - %s (fail #%d), retrying later.",
-                   artist.c_str(), title.c_str(), failCount);
+            // Cap retries — never loop forever on flaky networks.
+            constexpr int kMaxFailRetries = 4;
+            if (failCount > kMaxFailRetries) {
+                failCount = kMaxFailRetries;
+                snap.notFound = true;
+                snap.fetching = false;
+                definitive = true;
+                AppLog(L"Lyrics: giving up after %d failures for %s - %s", failCount, artist.c_str(),
+                       title.c_str());
+            } else {
+                retryAtSec = NowSeconds() + kBackoff[std::min<size_t>(failCount - 1, 3)];
+                snap.fetching = (failCount < 3);
+                snap.notFound = (failCount >= 3);
+                AppLog(L"Lyrics: request FAILED for %s - %s (fail #%d), retrying later.",
+                       artist.c_str(), title.c_str(), failCount);
+            }
         }
         {
             std::lock_guard lock(g_stateMutex);
@@ -10345,7 +10902,6 @@ int LookupRowAtContentPoint(const MediaContentPoint& pt, int rowCount, bool head
 }
 constexpr wchar_t kLookupUserAgent[] =
     L"DynamicIslandLux/" LUX_APP_VERSION_STRING L" QuickLookup";
-std::atomic<uint64_t> g_lookupRequestSeq{0};
 bool g_lookupHotkeyRegistered = false;
 namespace QuickLookup {
     constexpr double kPanelIdleSeconds = 25.0;
@@ -10358,6 +10914,9 @@ namespace QuickLookup {
     constexpr size_t kMaxExtractSentences = 3;
     constexpr size_t kMaxExtractChars = 320;
     constexpr size_t kCacheCapacity = 40;
+    constexpr double kCacheFoundTtlSec = 24.0 * 3600.0;
+    constexpr double kCacheMissTtlSec = 3600.0;
+    using CancelFn = std::function<bool()>;
     struct Result {
         std::wstring title;
         std::wstring subtitle;
@@ -10544,6 +11103,7 @@ namespace QuickLookup {
     struct CacheEntry {
         std::wstring key;
         bool found = false;
+        double savedAt = 0.0;
         Result result;
     };
     std::mutex g_cacheMutex;
@@ -10551,9 +11111,24 @@ namespace QuickLookup {
         static std::vector<CacheEntry> cache;
         return cache;
     }
+    bool CacheEntryFresh(const CacheEntry& e, double now) {
+        if (e.savedAt <= 0.0 || e.savedAt > now + 60.0) {
+            return false;
+        }
+        const double ttl = e.found ? kCacheFoundTtlSec : kCacheMissTtlSec;
+        return (now - e.savedAt) <= ttl;
+    }
+    void CacheClear() {
+        std::lock_guard lock(g_cacheMutex);
+        Cache().clear();
+    }
     bool CacheLookup(const std::wstring& key, bool* found, Result* out) {
         std::lock_guard lock(g_cacheMutex);
         auto& cache = Cache();
+        const double now = NowSeconds();
+        cache.erase(std::remove_if(cache.begin(), cache.end(),
+                                   [&](const CacheEntry& e) { return !CacheEntryFresh(e, now); }),
+                    cache.end());
         for (size_t i = cache.size(); i-- > 0;) {
             if (cache[i].key == key) {
                 *found = cache[i].found;
@@ -10574,17 +11149,30 @@ namespace QuickLookup {
         CacheEntry entry;
         entry.key = key;
         entry.found = found;
+        entry.savedAt = NowSeconds();
         entry.result = result;
         cache.push_back(std::move(entry));
         while (cache.size() > kCacheCapacity) {
             cache.erase(cache.begin());
         }
     }
-    Outcome LookupDictionary(const std::wstring& word, Result* out) {
+    HttpGetOptions MakeLookupHttpOptions(const CancelFn& cancel) {
+        HttpGetOptions opt;
+        opt.owner = HttpOwner::Lookup;
+        opt.maxBodyBytes = 512u * 1024u;
+        opt.maxAttempts = 2;
+        opt.shouldCancel = cancel;
+        return opt;
+    }
+    Outcome LookupDictionary(const std::wstring& word, Result* out, const CancelFn& cancel) {
+        if (cancel && cancel()) {
+            return Outcome::Failed;
+        }
         const std::wstring path =
             L"/api/v2/entries/en/" + AsciiToWide(UrlEncodeComponent(ToLowerCopy(word)));
-        const HttpResult res = HttpGetEx(L"api.dictionaryapi.dev", path.c_str(), true, kLookupUserAgent);
-        if (!res.IsDefinitive()) {
+        const HttpResult res = HttpGetEx(L"api.dictionaryapi.dev", path.c_str(), true,
+                                         kLookupUserAgent, MakeLookupHttpOptions(cancel));
+        if (res.cancelled || res.tooLarge || !res.IsDefinitive()) {
             return Outcome::Failed;
         }
         if (res.status != 200) {
@@ -10691,10 +11279,13 @@ namespace QuickLookup {
         host += wiktionary ? L".wiktionary.org" : L".wikipedia.org";
         return host.c_str();
     }
-    Outcome LookupWikipedia(const std::wstring& query, Result* out) {
+    Outcome LookupWikipedia(const std::wstring& query, Result* out, const CancelFn& cancel) {
         const std::wstring candidates[2] = {query, TitleCase(query)};
         Outcome outcome = Outcome::NotFound;
         for (int i = 0; i < 2; ++i) {
+            if (cancel && cancel()) {
+                return Outcome::Failed;
+            }
             if (i == 1 && candidates[1] == candidates[0]) {
                 break;
             }
@@ -10702,8 +11293,9 @@ namespace QuickLookup {
             std::replace(title.begin(), title.end(), L' ', L'_');
             const std::wstring path =
                 L"/api/rest_v1/page/summary/" + AsciiToWide(UrlEncodeComponent(title));
-            const HttpResult res = HttpGetEx(LookupHost(false), path.c_str(), true, kLookupUserAgent);
-            if (!res.IsDefinitive()) {
+            const HttpResult res = HttpGetEx(LookupHost(false), path.c_str(), true, kLookupUserAgent,
+                                             MakeLookupHttpOptions(cancel));
+            if (res.cancelled || res.tooLarge || !res.IsDefinitive()) {
                 return Outcome::Failed;
             }
             if (res.status != 200) {
@@ -10886,17 +11478,21 @@ namespace QuickLookup {
         *out = std::move(r);
         return true;
     }
-    Outcome LookupWiktionary(const std::wstring& word, Result* out) {
+    Outcome LookupWiktionary(const std::wstring& word, Result* out, const CancelFn& cancel) {
         const std::wstring lower = ToLowerCopy(word);
         const std::wstring candidates[2] = {lower, word};
         for (int i = 0; i < 2; ++i) {
+            if (cancel && cancel()) {
+                return Outcome::Failed;
+            }
             if (i == 1 && candidates[1] == candidates[0]) {
                 break;
             }
             const std::wstring path = L"/api/rest_v1/page/definition/" +
                                       AsciiToWide(UrlEncodeComponent(candidates[i]));
-            const HttpResult res = HttpGetEx(LookupHost(true), path.c_str(), true, kLookupUserAgent);
-            if (!res.IsDefinitive()) {
+            const HttpResult res = HttpGetEx(LookupHost(true), path.c_str(), true, kLookupUserAgent,
+                                             MakeLookupHttpOptions(cancel));
+            if (res.cancelled || res.tooLarge || !res.IsDefinitive()) {
                 return Outcome::Failed;
             }
             if (res.status != 200) {
@@ -10908,7 +11504,10 @@ namespace QuickLookup {
         }
         return Outcome::NotFound;
     }
-    Outcome LookupText(const std::wstring& query, Result* out) {
+    Outcome LookupText(const std::wstring& query, Result* out, const CancelFn& cancel) {
+        if (cancel && cancel()) {
+            return Outcome::Failed;
+        }
         const bool singleWord = query.find(L' ') == std::wstring::npos;
         bool anyFailed = false;
         auto attempt = [&](Outcome outcome) -> bool {
@@ -10919,16 +11518,22 @@ namespace QuickLookup {
             return false;
         };
         if (singleWord) {
-            if (attempt(LookupWiktionary(query, out)))
+            if (attempt(LookupWiktionary(query, out, cancel)))
                 return Outcome::Found;
-            if (attempt(LookupDictionary(query, out)))
+            if (cancel && cancel())
+                return Outcome::Failed;
+            if (attempt(LookupDictionary(query, out, cancel)))
                 return Outcome::Found;
-            if (attempt(LookupWikipedia(query, out)))
+            if (cancel && cancel())
+                return Outcome::Failed;
+            if (attempt(LookupWikipedia(query, out, cancel)))
                 return Outcome::Found;
         } else {
-            if (attempt(LookupWikipedia(query, out)))
+            if (attempt(LookupWikipedia(query, out, cancel)))
                 return Outcome::Found;
-            if (attempt(LookupWiktionary(query, out)))
+            if (cancel && cancel())
+                return Outcome::Failed;
+            if (attempt(LookupWiktionary(query, out, cancel)))
                 return Outcome::Found;
         }
         return anyFailed ? Outcome::Failed : Outcome::NotFound;
@@ -10991,7 +11596,12 @@ namespace QuickLookup {
         g_layoutDirty = true;
     }
 }
+void ClearQuickLookupCache() {
+    QuickLookup::CacheClear();
+    g_lookupCacheClearRequested.store(false, std::memory_order_release);
+}
 uint64_t PublishNewLookup(const LookupSnapshot& snap, bool nudge = true) {
+    NetHttp::AbortOwner(HttpOwner::Lookup);
     uint64_t id;
     {
         std::lock_guard lock(g_stateMutex);
@@ -11057,6 +11667,7 @@ void EndLookupSession(HWND hwnd) {
     }
 }
 void CloseLookupPanel(HWND hwnd) {
+    NetHttp::AbortOwner(HttpOwner::Lookup);
     {
         std::lock_guard lock(g_stateMutex);
         g_state.lookup.active = false;
@@ -11116,12 +11727,52 @@ void SubmitLookup(const std::wstring& rawText) {
     AppLog(L"Quick Lookup: request started.");
     LaunchBackgroundTask([id, query, key]() {
         try {
+            if (g_lookupCacheClearRequested.exchange(false, std::memory_order_acq_rel)) {
+                QuickLookup::CacheClear();
+            }
+            auto cancel = [id]() {
+                if (!g_running.load(std::memory_order_acquire)) {
+                    return true;
+                }
+                if (g_stopEvent && WaitForSingleObject(g_stopEvent, 0) != WAIT_TIMEOUT) {
+                    return true;
+                }
+                if (g_lookupRequestSeq.load(std::memory_order_acquire) != id) {
+                    return true;
+                }
+                bool enabled = true;
+                {
+                    std::lock_guard lock(g_settingsMutex);
+                    enabled = g_settings.quickLookup;
+                }
+                return !enabled;
+            };
             QuickLookup::Result result;
-            const QuickLookup::Outcome outcome = QuickLookup::LookupText(query, &result);
+            const QuickLookup::Outcome outcome = QuickLookup::LookupText(query, &result, cancel);
+            if (cancel()) {
+                AppLog(L"Quick Lookup: cancelled (superseded or disabled).");
+                return;
+            }
             if (outcome != QuickLookup::Outcome::Failed) {
                 QuickLookup::CacheStore(key, outcome == QuickLookup::Outcome::Found, result);
+            } else {
+                LookupSnapshot failed;
+                failed.active = true;
+                failed.query = query;
+                failed.status = LookupStatus::NoResult;
+                failed.title = Loc(L"No result found");
+                failed.expiresAt = NowSeconds() + QuickLookup::kMessageSeconds;
+                {
+                    std::lock_guard lock(g_stateMutex);
+                    if (g_lookupRequestSeq.load() == id && g_state.lookup.active) {
+                        g_state.lookup = failed;
+                        g_layoutDirty = true;
+                    }
+                }
             }
-            QuickLookup::ApplyResult(id, query, outcome == QuickLookup::Outcome::Found, result);
+            if (outcome != QuickLookup::Outcome::Failed) {
+                QuickLookup::ApplyResult(id, query, outcome == QuickLookup::Outcome::Found, result);
+            }
             AppLog(L"Quick Lookup: finished (outcome %d).", static_cast<int>(outcome));
         } catch (...) {
             AppLog(L"Quick Lookup: lookup threw an exception.");
@@ -12962,6 +13613,8 @@ public:
         ApplySystemMicaBackdrop(hwnd_, false);
         const int clipW = (std::max)(1, static_cast<int>(bounds.right - bounds.left));
         const int clipH = (std::max)(1, static_cast<int>(bounds.bottom - bounds.top));
+        const int winX = stageOrigin.x + bounds.left;
+        const int winY = stageOrigin.y + bounds.top;
         dcompVisual_->SetOffsetX(static_cast<float>(-bounds.left));
         dcompVisual_->SetOffsetY(static_cast<float>(-bounds.top));
         ComPtr<IDCompositionRectangleClip> clip;
@@ -12987,8 +13640,17 @@ public:
             clip->SetBottomRightRadiusY(clipR);
             dcompVisual_->SetClip(clip.Get());
         }
-        SetWindowPos(hwnd_, nullptr, stageOrigin.x + bounds.left, stageOrigin.y + bounds.top, clipW,
-                     clipH, SWP_NOZORDER | SWP_NOACTIVATE);
+        // Skip redundant SetWindowPos — per-frame HWND moves at rest cause DWM flash and
+        // WM_WINDOWPOSCHANGED → backdrop accent churn.
+        if (winX != lastCompWinX_ || winY != lastCompWinY_ || clipW != lastCompWinW_ ||
+            clipH != lastCompWinH_) {
+            SetWindowPos(hwnd_, nullptr, winX, winY, clipW, clipH,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            lastCompWinX_ = winX;
+            lastCompWinY_ = winY;
+            lastCompWinW_ = clipW;
+            lastCompWinH_ = clipH;
+        }
     }
     bool BindCompositionTargetBitmap() {
         if (!swapChain_ || !d2dContext_) {
@@ -13028,6 +13690,10 @@ public:
     void HandleCompositionDeviceLost() {
         AppLog(L"DirectComposition device lost — falling back to UpdateLayeredWindow");
         ReleaseComposition();
+        lastCompWinX_ = INT_MIN;
+        lastCompWinY_ = INT_MIN;
+        lastCompWinW_ = -1;
+        lastCompWinH_ = -1;
         CreateBackingBitmap((std::max)(bitmapWidth_, 520), (std::max)(bitmapHeight_, 140));
         g_clientContentOriginX.store(0.0f, std::memory_order_relaxed);
         g_clientContentOriginY.store(0.0f, std::memory_order_relaxed);
@@ -13247,7 +13913,12 @@ public:
         }
         bool presented = false;
         if (compositionActive_) {
+            // Commit visual clip/offset BEFORE Present so HWND size and DComp clip stay
+            // in the same frame (Present-then-Commit lagged clip by 1 frame → size jump).
             PresentCompositionClippedToPill(stage.origin, bounds, flushTop);
+            if (dcompDevice_) {
+                dcompDevice_->Commit();
+            }
             const HRESULT presentHr = swapChain_->Present(1, 0);
             if (presentHr == DXGI_ERROR_DEVICE_REMOVED || presentHr == DXGI_ERROR_DEVICE_RESET) {
                 HandleCompositionDeviceLost();
@@ -13255,9 +13926,6 @@ public:
                 return false;
             }
             presented = SUCCEEDED(presentHr);
-            if (presented && dcompDevice_) {
-                dcompDevice_->Commit();
-            }
         } else {
             POINT src = {0, 0};
             SIZE size = {bitmapWidth_, bitmapHeight_};
@@ -21197,6 +21865,10 @@ private:
     int bitmapCapH_ = 0;
     POINT lastOrigin_ = {0, 0};
     RECT lastBounds_ = {0, 0, 0, 0};
+    int lastCompWinX_ = INT_MIN;
+    int lastCompWinY_ = INT_MIN;
+    int lastCompWinW_ = -1;
+    int lastCompWinH_ = -1;
     bool lastHadSecondary_ = false;
     int lastSideMask_ = 0;
     const NotificationSnapshot* activeNotice_ = nullptr;
@@ -23409,7 +24081,8 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         return 0;
     }
     case WM_WINDOWPOSCHANGED: {
-        // Some Win11 builds drop WCA accent after SetWindowPos — re-apply when size changes.
+        // Keep backdrop Z-order under the island. Do NOT InvalidateSync here —
+        // DComp clip resizing during spring would re-apply acrylic every frame (flicker).
         const auto* wp = reinterpret_cast<WINDOWPOS*>(lParam);
         if (wp && !(wp->flags & SWP_NOSIZE)) {
             static int s_lastCx = -1;
@@ -23417,17 +24090,46 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             if (wp->cx != s_lastCx || wp->cy != s_lastCy) {
                 s_lastCx = wp->cx;
                 s_lastCy = wp->cy;
-                DwmBackdrop::InvalidateSync();
                 DwmBackdrop::EnsureBehind(hwnd);
             }
+        }
+        break;
+    }
+    case WM_SETTINGCHANGE: {
+        // Taskbar / work-area changes often arrive as SPI_SETWORKAREA without DISPLAYCHANGE.
+        const bool workAreaHint =
+            wParam == SPI_SETWORKAREA ||
+            (lParam && (_wcsicmp(reinterpret_cast<LPCWSTR>(lParam), L"Policy") == 0));
+        if (workAreaHint) {
+            InvalidateMonitorCache();
+            InvalidateCursorMonitorHysteresis();
+            g_dockCacheValid.store(false, std::memory_order_release);
+            {
+                HMONITOR anchor = nullptr;
+                GetAnchorWorkRectFor(GetSettingsCopy().targetMonitor, &anchor);
+                g_monitorDpiFactor.store(GetMonitorDpiScale(anchor), std::memory_order_relaxed);
+            }
+            ReclampLiveIslandOffsetsToWorkArea();
+            DwmBackdrop::InvalidateSync();
+            g_layoutDirty = true;
+            PostMessageW(hwnd, WM_APP_NEW_EVENT, 0, 0);
+            return 0;
         }
         break;
     }
     case WM_DPICHANGED:
     case WM_DISPLAYCHANGE: {
         InvalidateMonitorCache();
+        InvalidateCursorMonitorHysteresis();
         g_dockCacheValid.store(false, std::memory_order_release);
         g_fgCacheEpoch.fetch_add(1, std::memory_order_relaxed);
+        {
+            HMONITOR anchor = nullptr;
+            GetAnchorWorkRectFor(GetSettingsCopy().targetMonitor, &anchor);
+            g_monitorDpiFactor.store(GetMonitorDpiScale(anchor), std::memory_order_relaxed);
+        }
+        // After DPI/work-area refresh so clamp uses the new monitor metrics.
+        ReclampLiveIslandOffsetsToWorkArea();
         DwmBackdrop::InvalidateSync();  // re-ApplyAccent + reposition next Sync
         DwmBackdrop::EnsureBehind(hwnd);
         g_layoutDirty = true;
@@ -23662,7 +24364,6 @@ DWORD WINAPI RenderThreadProc(void*) {
                 lastInteractionTime = nudgeNow;
             }
         }
-        BindVolumeEndpoint();
         bool justUnhidden = false;
         if (g_manuallyHidden.load()) {
             g_autoHiddenParked = false;
@@ -23714,6 +24415,8 @@ DWORD WINAPI RenderThreadProc(void*) {
                 continue;
             }
         }
+        // Volume endpoint rebinding only while the island is visible.
+        BindVolumeEndpoint();
         if (wasManuallyHidden) {
             wasManuallyHidden = false;
             justUnhidden = true;
@@ -23733,6 +24436,7 @@ DWORD WINAPI RenderThreadProc(void*) {
             nextFrameTarget = previousFrame;
         }
         const double now = NowSeconds();
+        const PerfTuning tune = TuningFor(frame.performanceProfile);
         const bool tabBusy = g_tabAnimating.load(std::memory_order_relaxed) &&
                              (now - g_tabLastPaintAt.load(std::memory_order_relaxed)) < 0.25;
         const bool springBusy =
@@ -23743,15 +24447,15 @@ DWORD WINAPI RenderThreadProc(void*) {
         const bool pollBusy = tabBusy || springBusy;
         if (now >= nextBatteryPoll) {
             UpdateBatterySnapshot();
-            nextBatteryPoll = now + 15.0;
+            nextBatteryPoll = now + tune.batteryPollSec;
         }
         if (now >= nextProgressPoll) {
             UpdateProgressSnapshot();
-            nextProgressPoll = now + (frame.progress ? 1.0 : 5.0);
+            nextProgressPoll = now + (frame.progress ? tune.progressActiveSec : tune.progressIdleSec);
         }
         if (!pollBusy && now >= nextPrivacyPoll) {
             UpdatePrivacyIndicators();
-            nextPrivacyPoll = now + 2.0;
+            nextPrivacyPoll = now + tune.privacyPollSec;
         }
         bool timerJustCompleted = false;
         SharedState snapshot;
@@ -24034,13 +24738,18 @@ DWORD WINAPI RenderThreadProc(void*) {
         const bool gameOverlayVisible = gameMetricsPresent && !isFullscreen;
         const bool systemMetricsVisible = hwMonitorVisible || gameOverlayVisible;
         if (!pollBusy && now >= nextSystemPoll) {
-            const bool needGpuStats = gameOverlayVisible || hwMonitorVisible;
-            const bool needNetStats = hwMonitorVisible;
-            UpdateSystemSnapshot(needGpuStats, needNetStats);
+            if (systemMetricsVisible) {
+                const bool needGpuStats = gameOverlayVisible || hwMonitorVisible;
+                const bool needNetStats = hwMonitorVisible;
+                UpdateSystemSnapshot(needGpuStats, needNetStats);
+                nextSystemPoll = now + tune.systemPollVisibleSec;
+            } else {
+                // Idle / tray / collapsed: skip CPU/RAM/disk/GPU polling.
+                nextSystemPoll = now + tune.systemPollIdleSec;
+            }
             if (!g_endpointVolume) {
                 g_volumeEndpointStale = true;
             }
-            nextSystemPoll = now + 1.0;
         }
         if (primary.kind == IslandKind::Idle) {
             if (!isFullscreen && (pinned || isHoverExpanded)) {
@@ -24205,15 +24914,26 @@ DWORD WINAPI RenderThreadProc(void*) {
         }
         {
             HMONITOR currentAnchor = nullptr;
-            GetAnchorWorkRectFor(frame.targetMonitor, &currentAnchor);
+            const RECT currentWork = GetAnchorWorkRectFor(frame.targetMonitor, &currentAnchor);
             const float currentDpi = GetMonitorDpiScale(currentAnchor);
             static HMONITOR s_lastAnchorMon = nullptr;
             static float s_lastDpi = 0.0f;
-            if (currentAnchor != s_lastAnchorMon || currentDpi != s_lastDpi) {
+            static RECT s_lastWork = {};
+            const bool workChanged =
+                currentWork.left != s_lastWork.left || currentWork.top != s_lastWork.top ||
+                currentWork.right != s_lastWork.right || currentWork.bottom != s_lastWork.bottom;
+            if (currentAnchor != s_lastAnchorMon || currentDpi != s_lastDpi || workChanged) {
+                const bool monitorChanged = currentAnchor != s_lastAnchorMon;
                 s_lastAnchorMon = currentAnchor;
                 s_lastDpi = currentDpi;
+                s_lastWork = currentWork;
                 g_monitorDpiFactor.store(currentDpi, std::memory_order_relaxed);
-                g_layoutDirty = true;
+                // Cursor-follow / disconnect / resolution: keep drag offsets on the new work area.
+                if (monitorChanged || workChanged) {
+                    ReclampLiveIslandOffsetsToWorkArea();
+                } else {
+                    g_layoutDirty = true;
+                }
             }
         }
         if (g_lookupUi.open && primary.kind == IslandKind::Lookup) {
@@ -24391,8 +25111,11 @@ DWORD WINAPI RenderThreadProc(void*) {
                 s_rateCheckedAt = now;
             }
             targetFps = s_cachedRate;
+            if (tune.autoFpsCap > 0) {
+                targetFps = (std::min)(targetFps, tune.autoFpsCap);
+            }
         }
-        targetFps = ClampInt(targetFps, 30, 240);
+        targetFps = ClampInt(targetFps, 15, 240);
         double targetFrameMs = 1000.0 / static_cast<double>(targetFps);
         const bool springsAnimating =
             std::fabs(widthSpring.value - widthSpring.target) > 0.5f ||
@@ -24406,7 +25129,8 @@ DWORD WINAPI RenderThreadProc(void*) {
             g_tabAnimating.load(std::memory_order_relaxed);
         if (continuousAnimation && !springsAnimating) {
             // Expanded media stays smooth; collapsed glance can run at a lower FPS.
-            const double continuousFps = (isHoverExpanded || pinned) ? 60.0 : 30.0;
+            const double continuousFps = (isHoverExpanded || pinned) ? tune.continuousExpandedFps
+                                                                    : tune.continuousCollapsedFps;
             const double continuousFrameMs = 1000.0 / continuousFps;
             targetFrameMs = std::max(targetFrameMs, continuousFrameMs);
         }
@@ -24417,7 +25141,7 @@ DWORD WINAPI RenderThreadProc(void*) {
         if (!needsRender) {
             // Idle is event-driven. A long MsgWait keeps the thread asleep; hover/hotkeys
             // and shell messages still wake it immediately via QS_ALLINPUT.
-            MsgWaitForMultipleObjects(1, &g_stopEvent, FALSE, 1000, QS_ALLINPUT);
+            MsgWaitForMultipleObjects(1, &g_stopEvent, FALSE, tune.idleWaitMs, QS_ALLINPUT);
             nextFrameTarget = std::chrono::steady_clock::now();
         } else if (springsAnimating && frame.targetFps <= 0 && SUCCEEDED(DwmFlush())) {
             nextFrameTarget = std::chrono::steady_clock::now();
@@ -24468,6 +25192,15 @@ void WakeMediaLikeBridgeUi();
 bool StartThreads() {
     {
         std::lock_guard<std::mutex> lock(g_backgroundTasksMutex);
+        // Never destroy joinable std::thread handles (that calls std::terminate).
+        ReapFinishedBackgroundTasksLocked();
+        for (BackgroundTask& task : g_backgroundTasks) {
+            if (task.thread.joinable()) {
+                LuxWorkersStuckOnExit() = true;
+                task.thread.detach();
+                AppLog(L"StartThreads: detached a leftover background task");
+            }
+        }
         g_backgroundTasks.clear();
         g_acceptBackgroundTasks = true;
     }
@@ -24559,6 +25292,8 @@ void StopThreads() {
     if (g_stopEvent) {
         SetEvent(g_stopEvent);
     }
+    // Abort in-flight WinHTTP so weather/lyrics/lookup workers can exit promptly.
+    NetHttp::AbortAll();
 
     UnsubscribeDndNotification();
 

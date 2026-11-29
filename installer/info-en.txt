@@ -11,4 +11,7 @@ Data (created on first launch):
   %AppData%\DynamicIslandLux\runtime.json
   %LocalAppData%\DynamicIslandLux\logs\lux.log
 
+Uninstall removes the program and autostart. Settings and logs stay unless you check
+“Also delete my settings and user data” on the uninstall dialog (unchecked by default).
+
 Minimum OS: Windows 10 version 1809 (build 17763)+; Windows 11 recommended.

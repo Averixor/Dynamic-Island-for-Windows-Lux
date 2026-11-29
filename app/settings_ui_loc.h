@@ -211,6 +211,9 @@ inline const wchar_t* SettingLabel(Lang lang, const wchar_t* key) {
   if (wcscmp(key, L"Animations.TargetFPS") == 0) {
     return Pick(lang, L"Target FPS", L"Цільовий FPS", L"Целевой FPS");
   }
+  if (wcscmp(key, L"General.PerformanceProfile") == 0) {
+    return Pick(lang, L"Performance profile", L"Профіль продуктивності", L"Профиль производительности");
+  }
   if (wcscmp(key, L"Animations.AnimationStyle") == 0) {
     return Pick(lang, L"Animation style", L"Стиль анімації", L"Стиль анимации");
   }
@@ -386,9 +389,13 @@ inline const wchar_t* SettingLabel(Lang lang, const wchar_t* key) {
                 L"Мессенджеры (через запятую)");
   }
   if (wcscmp(key, L"Modules.WeatherCity") == 0) {
-    return Pick(lang, L"Weather city (blank uses your IP)",
-                L"Місто для погоди (порожнє — за IP)",
-                L"Город для погоды (пусто — по IP)");
+    return Pick(lang, L"Weather city", L"Місто для погоди", L"Город для погоды");
+  }
+  if (wcscmp(key, L"Modules.WeatherAllowIpLocation") == 0) {
+    return Pick(lang,
+                L"Allow IP-based weather when city is blank",
+                L"Дозволити погоду за IP, якщо місто порожнє",
+                L"Разрешить погоду по IP, если город пуст");
   }
   if (wcscmp(key, L"Modules.FirstDayOfWeek") == 0) {
     return Pick(lang, L"First day of week", L"Перший день тижня", L"Первый день недели");
@@ -679,6 +686,16 @@ inline const wchar_t* EnumLabel(Lang lang, const SettingDef& def, size_t index) 
   }
   if (wcscmp(def.key, L"Behavior.BlacklistMode") == 0) {
     return BlacklistModeLabel(lang, def.enums[index].value);
+  }
+  if (wcscmp(def.key, L"General.PerformanceProfile") == 0) {
+    const wchar_t* v = def.enums[index].value;
+    if (_wcsicmp(v, L"power-saving") == 0) {
+      return Pick(lang, L"Power saving", L"Енергозбереження", L"Энергосбережение");
+    }
+    if (_wcsicmp(v, L"performance") == 0) {
+      return Pick(lang, L"Performance", L"Продуктивність", L"Производительность");
+    }
+    return Pick(lang, L"Balanced", L"Збалансований", L"Сбалансированный");
   }
   if (wcscmp(def.key, L"Appearance.ProgressStyle") == 0 ||
       wcscmp(def.key, L"Animations.AnimationStyle") == 0 ||

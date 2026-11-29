@@ -648,9 +648,8 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
       }
       switch (state) {
       case AutostartState::On:
-        if (want) {
-          AutostartSetEnabled(true);
-        } else {
+        // Already On with matching path — do not rewrite Run/StartupApproved every launch.
+        if (!want) {
           AutostartSetEnabled(false);
         }
         break;
@@ -671,6 +670,7 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
         }
         break;
       case AutostartState::Off:
+        // AutostartQuery already drops orphan StartupApproved; keep JSON in sync.
         if (want) {
           SettingsSetBool(L"General.LaunchAtStartup", false);
           SettingsStoreSaveUser();

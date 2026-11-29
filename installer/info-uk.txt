@@ -11,4 +11,7 @@ Dynamic Island for Windows Lux — встановлення
   %AppData%\DynamicIslandLux\runtime.json
   %LocalAppData%\DynamicIslandLux\logs\lux.log
 
+Видалення прибирає програму й автозапуск. Налаштування та журнали залишаються, якщо не
+позначити «Також видалити мої налаштування та дані» (за замовчуванням вимкнено).
+
 Мінімальна ОС: Windows 10 версії 1809 (збірка 17763)+; для acrylic рекомендовано Windows 11.

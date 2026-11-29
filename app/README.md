@@ -75,11 +75,11 @@ The expanded player’s Like and Dislike buttons follow the active SMTC source. 
 
 - **`SetWindowCompositionAttribute` (WCA)** — недокументований API. На майбутніх збірках Win11 accent може зникнути без попередження. Fallback = backdrop `none`, не crash (Warn у лозі).
 - **LL-хук** `WH_MOUSE_LL` (mouse-wake) може блокуватись антивірусом/EDR. Caps/Num читаються через `GetAsyncKeyState` без `WH_KEYBOARD_LL`. Quick Lookup / Hide-Show = `RegisterHotKey` (`MOD_NOREPEAT`).
-- **Autostart** (`HKCU\…\Run` + `StartupApproved\Run`) — Group Policy може зробити toggle no-op. Disable у Task Manager зберігається. Інсталятор пише `--enable-autostart`; перший запуск без `settings.json` приймає вже існуючий Run. `StalePath` переписує шлях на поточний exe. Uninstall видаляє обидва значення.
+- **Autostart** (`HKCU\…\Run` + `StartupApproved\Run`) — Group Policy може зробити toggle no-op. Disable у Task Manager зберігається. Інсталятор пише `--enable-autostart`; перший запуск без `settings.json` приймає вже існуючий Run. `StalePath` переписує шлях на поточний exe. Uninstall завжди видаляє обидва значення; папки `%AppData%\DynamicIslandLux\` / `%LocalAppData%\DynamicIslandLux\` чистяться лише якщо користувач позначив wipe (або `/DELETEUSERDATA=1`).
 - **`Local\` mutex** — per-session; у RDP з кількома сесіями кожна має свій екземпляр (свідомо).
 - **Мінімальна ОС:** Win10 **1809+** (SMTC + WCA); Win11 для acrylic backdrop.
 
-## Acceptance перед тегом (версія = `project(VERSION)` у `CMakeLists.txt`, зараз **1.2.0**)
+## Acceptance перед тегом (версія = `project(VERSION)` у `CMakeLists.txt`, зараз **1.2.1**)
 
 ### Автоматичні (`app\build.bat`)
 
@@ -118,9 +118,9 @@ scripts\release.bat
 1. `app\build.bat` — Release + smoke (exit ≠ 0 → стоп)
 2. Cold-start чекліст вище (corrupt JSON обовʼязково)
 3. `scripts\make-release-assets.bat` — копіює **той самий** `.exe`, SHA256, VERSIONINFO≠`@PROJECT_VERSION@` (exit ≠ 0 → стоп)
-4. `git tag -a v1.2.0 -m "Dynamic Island Lux v1.2.0"` на **поточний** `HEAD` після зеленого build (версію беріть з `CMakeLists.txt` / `_version.cmd`)
+4. `git tag -a v1.2.1 -m "Dynamic Island Lux v1.2.1"` на **поточний** `HEAD` після зеленого build (версію беріть з `CMakeLists.txt` / `_version.cmd`)
 
-Assets: `dist\v1.2.0\` (папка = `scripts\_version.cmd`).
+Assets: `dist\v1.2.1\` (папка = `scripts\_version.cmd`).
 
 ## Архітектурні інваріанти
 

@@ -3,7 +3,7 @@
 ; Same AppId across releases → reinstall updates in place (settings kept).
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.2.0"
+  #define MyAppVersion "1.2.1"
 #endif
 
 #define MyAppName "Dynamic Island for Windows Lux"
@@ -68,6 +68,9 @@ english.AutostartTask=Start with Windows
 english.AutostartGroup=Startup:
 english.SettingsShortcut=Settings
 english.VersionUnknown=unknown
+english.UninstallIntro=Remove {#MyAppNameShort} from this PC.%nProgram files, shortcuts, and autostart are always removed.%nSettings and user data are kept unless you opt in below.
+english.UninstallWipeData=Also delete my settings and user data
+english.UninstallConfirm=&Uninstall
 
 ukrainian.UpgradeWelcomeTitle=Оновлення {#MyAppNameShort}
 ukrainian.UpgradeWelcomeBody=Програма встановлення виявила наявну інсталяцію {#MyAppName}.%n%nВстановлена версія: %1%nЦей пакет: {#MyAppVersion}%n%nПрограму буде оновлено в тій самій теці. Налаштування, робочі дані та журнали збережуться.%n%nНатисніть «Далі», щоб продовжити.
@@ -79,6 +82,9 @@ ukrainian.AutostartTask=Запускати разом із Windows
 ukrainian.AutostartGroup=Автозапуск:
 ukrainian.SettingsShortcut=Налаштування
 ukrainian.VersionUnknown=невідома
+ukrainian.UninstallIntro=Видалити {#MyAppNameShort} із цього ПК.%nФайли програми, ярлики та автозапуск завжди видаляються.%nНалаштування й дані користувача збережуться, якщо не позначити нижче.
+ukrainian.UninstallWipeData=Також видалити мої налаштування та дані
+ukrainian.UninstallConfirm=&Видалити
 
 russian.UpgradeWelcomeTitle=Обновление {#MyAppNameShort}
 russian.UpgradeWelcomeBody=Программа установки обнаружила уже установленную копию {#MyAppName}.%n%nУстановленная версия: %1%nЭтот пакет: {#MyAppVersion}%n%nПрограмма будет обновлена в той же папке. Настройки, рабочие данные и журналы сохранятся.%n%nНажмите «Далее», чтобы продолжить.
@@ -90,6 +96,9 @@ russian.AutostartTask=Запускать вместе с Windows
 russian.AutostartGroup=Автозапуск:
 russian.SettingsShortcut=Настройки
 russian.VersionUnknown=неизвестна
+russian.UninstallIntro=Удалить {#MyAppNameShort} с этого ПК.%nФайлы программы, ярлыки и автозапуск удаляются всегда.%nНастройки и данные пользователя сохраняются, если не отметить ниже.
+russian.UninstallWipeData=Также удалить мои настройки и данные
+russian.UninstallConfirm=&Удалить
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -119,7 +128,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupA
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppNameShort}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-; Leave user settings/logs; only remove empty install dir leftovers.
+; Leave settings/logs unless the user opted in during uninstall (see GWipeUserData).
+; Only remove an empty install dir after Inno deletes tracked files.
 Type: dirifempty; Name: "{app}"
 
 [Code]
@@ -129,6 +139,7 @@ const
 var
   GIsUpgrade: Boolean;
   GInstalledVersion: String;
+  GWipeUserData: Boolean;
 
 function UninstallRegKey: String;
 begin
@@ -288,12 +299,112 @@ begin
     EnsureAppLanguageFromWizard;
 end;
 
+function InitializeUninstall: Boolean;
+var
+  Form: TSetupForm;
+  Info: TNewStaticText;
+  WipeCheck: TNewCheckBox;
+  OkButton: TNewButton;
+  CancelButton: TNewButton;
+  Param: String;
+begin
+  Result := True;
+  GWipeUserData := False;
+
+  { Silent uninstall keeps user data unless /DELETEUSERDATA=1 is passed. }
+  if UninstallSilent then
+  begin
+    Param := ExpandConstant('{param:DELETEUSERDATA|}');
+    GWipeUserData := (Param = '1') or (CompareText(Param, 'yes') = 0) or
+                     (CompareText(Param, 'true') = 0);
+    Exit;
+  end;
+
+  { Inno 6.6+: CreateCustomForm(width, height, KeepSizeX, KeepSizeY); sizes are scaled. }
+  Form := CreateCustomForm(440, 168, False, True);
+  try
+    Form.Caption := ExpandConstant('{#MyAppNameShort}');
+    Form.Position := poScreenCenter;
+
+    Info := TNewStaticText.Create(Form);
+    Info.Parent := Form;
+    Info.Left := ScaleX(16);
+    Info.Top := ScaleY(14);
+    Info.Width := Form.ClientWidth - ScaleX(32);
+    Info.Height := ScaleY(56);
+    Info.AutoSize := False;
+    Info.WordWrap := True;
+    Info.Caption := CustomMessage('UninstallIntro');
+
+    WipeCheck := TNewCheckBox.Create(Form);
+    WipeCheck.Parent := Form;
+    WipeCheck.Left := ScaleX(16);
+    WipeCheck.Top := ScaleY(78);
+    WipeCheck.Width := Form.ClientWidth - ScaleX(32);
+    WipeCheck.Caption := CustomMessage('UninstallWipeData');
+    WipeCheck.Checked := False;
+
+    OkButton := TNewButton.Create(Form);
+    OkButton.Parent := Form;
+    OkButton.Caption := CustomMessage('UninstallConfirm');
+    OkButton.ModalResult := mrOk;
+    OkButton.Default := True;
+    OkButton.Width := ScaleX(110);
+    OkButton.Height := ScaleY(28);
+    OkButton.Left := Form.ClientWidth - ScaleX(16 + 110 + 8 + 110);
+    OkButton.Top := Form.ClientHeight - ScaleY(16 + 28);
+
+    CancelButton := TNewButton.Create(Form);
+    CancelButton.Parent := Form;
+    CancelButton.Caption := SetupMessage(msgButtonCancel);
+    CancelButton.ModalResult := mrCancel;
+    CancelButton.Cancel := True;
+    CancelButton.Width := ScaleX(110);
+    CancelButton.Height := ScaleY(28);
+    CancelButton.Left := Form.ClientWidth - ScaleX(16 + 110);
+    CancelButton.Top := OkButton.Top;
+
+    Result := Form.ShowModal = mrOk;
+    if Result then
+      GWipeUserData := WipeCheck.Checked;
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure StopAppForUninstall;
+var
+  ExePath: String;
+  ResultCode: Integer;
+  Host: HWND;
+begin
+  ExePath := ExpandConstant('{app}\{#MyAppExeName}');
+  if FileExists(ExePath) then
+    Exec(ExePath, '--quit', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+
+  Host := FindWindowByClassName('{#MyAppHostClass}');
+  if Host <> 0 then
+    PostMessage(Host, WM_CLOSE, 0, 0);
+
+  Sleep(500);
+end;
+
+procedure PurgeUserData;
+begin
+  { Only when the uninstall checkbox (or /DELETEUSERDATA=1) opted in. }
+  DelTree(ExpandConstant('{userappdata}\DynamicIslandLux'), True, True, True);
+  DelTree(ExpandConstant('{localappdata}\DynamicIslandLux'), True, True, True);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
   begin
+    StopAppForUninstall;
     { App-created Run / StartupApproved values are not tracked by [Registry] Tasks. }
     RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'DynamicIslandLux');
     RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run', 'DynamicIslandLux');
-  end;
+  end
+  else if (CurUninstallStep = usPostUninstall) and GWipeUserData then
+    PurgeUserData;
 end;

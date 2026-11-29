@@ -2,7 +2,7 @@
 
 Living pill overlay for Windows 10 / 11, inspired by the iPhone Dynamic Island. A Win32 application with its own settings, tray icon, and autostart.
 
-**Current release:** v1.2.0
+**Current release:** v1.2.1
 **License:** [MIT](LICENSE)
 
 ---
@@ -11,7 +11,7 @@ Living pill overlay for Windows 10 / 11, inspired by the iPhone Dynamic Island. 
 
 ### Recommended (installer)
 
-1. Download `DynamicIslandLux-Setup-1.2.0.exe` from the project release.
+1. Download `DynamicIslandLux-Setup-1.2.1.exe` from the project release.
 2. Run the wizard (per-user install to `%LOCALAPPDATA%\DynamicIslandLux\`, no admin).
 3. Optional: enable **Start with Windows** in the wizard or later in Settings.
 4. Tray icon appears — right-click for **Settings…** / **Show island**.
@@ -71,7 +71,7 @@ Created on first launch:
 | `%AppData%\DynamicIslandLux\storage\` | App-owned data storage |
 | `%LocalAppData%\DynamicIslandLux\logs\lux.log` | Rotating log |
 
-Weather, lyrics, and Quick Lookup send the city or the query you type to third-party services (wttr.in, lrclib.net, dictionaryapi.dev, Wikipedia, Wiktionary). A blank weather city lets wttr.in choose a place from your IP address. Uninstall leaves these files in place; delete the two folders above if you want them gone. Track and city lines are written to the log only at Debug level.
+Weather, lyrics, and Quick Lookup send the city or the query you type to third-party services (wttr.in, lrclib.net, dictionaryapi.dev, Wikipedia, Wiktionary). A blank weather city uses IP geolocation only when “Allow IP-based weather when city is blank” is enabled. Uninstall removes the app and autostart; settings/logs stay unless you opt in to delete user data. Track and city lines are written to the log only at Debug level.
 
 ---
 
@@ -122,8 +122,11 @@ The island implementation is in `app/island.cpp` and is compiled into `Dynamic I
 ## Uninstall
 
 - **Installed:** Settings → Apps → Dynamic Island for Windows Lux, or Start Menu uninstall.  
-- **Portable:** Exit from the tray, delete the exe folder.  
-- Optional cleanup: `%AppData%\DynamicIslandLux\` and `%LocalAppData%\DynamicIslandLux\`.
+  Always removes the app, shortcuts, and HKCU Run / StartupApproved.  
+  Settings/runtime/logs under `%AppData%\DynamicIslandLux\` and `%LocalAppData%\DynamicIslandLux\`  
+  are kept unless you check **Also delete my settings and user data** (off by default).  
+  Silent wipe: `unins000.exe /SILENT /DELETEUSERDATA=1`.
+- **Portable:** Exit from the tray, delete the exe folder, remove the Run value `DynamicIslandLux` if autostart was enabled, and delete the two folders above if you want them gone.
 
 ---
 

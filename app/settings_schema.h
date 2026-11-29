@@ -4,7 +4,7 @@
 
 #ifndef LUX_APP_VERSION_STR
 // Fallback when not compiling via CMake (CMake overrides with project VERSION).
-#define LUX_APP_VERSION_STR "1.2.0"
+#define LUX_APP_VERSION_STR "1.2.1"
 #endif
 #define LUX_WIDEN_HELPER(x) L##x
 #define LUX_WIDEN(x) LUX_WIDEN_HELPER(x)
@@ -174,6 +174,12 @@ inline constexpr SettingEnumOption kHideShowModifierEnums[] = {
     {L"ctrl_alt_shift", L"Ctrl+Alt+Shift"},
 };
 
+inline constexpr SettingEnumOption kPerformanceProfileEnums[] = {
+    {L"power-saving", L"Power saving"},
+    {L"balanced", L"Balanced"},
+    {L"performance", L"Performance"},
+};
+
 inline constexpr SettingEnumOption kClockFormatEnums[] = {
     {L"system", L"System"},
     {L"24h", L"24h (14:30)"},
@@ -293,6 +299,9 @@ inline constexpr SettingDef kSettingSchema[] = {
      0},
     {L"General.Language", SettingType::Enum, SettingGroup::General, L"uk", 0, 0, kLanguageEnums,
      sizeof(kLanguageEnums) / sizeof(kLanguageEnums[0])},
+    {L"General.PerformanceProfile", SettingType::Enum, SettingGroup::General, L"balanced", 0, 0,
+     kPerformanceProfileEnums,
+     sizeof(kPerformanceProfileEnums) / sizeof(kPerformanceProfileEnums[0])},
     {L"General.LaunchAtStartup", SettingType::Bool, SettingGroup::General, L"0", 0, 1, nullptr, 0},
     {L"Modules.Media", SettingType::Bool, SettingGroup::Modules, L"1", 0, 1, nullptr, 0},
     {L"Modules.MediaAutoExpand", SettingType::Bool, SettingGroup::Modules, L"0", 0, 1, nullptr, 0},
@@ -310,6 +319,9 @@ inline constexpr SettingDef kSettingSchema[] = {
     {L"Modules.CapsLock", SettingType::Bool, SettingGroup::Modules, L"1", 0, 1, nullptr, 0},
     {L"Modules.Weather", SettingType::Bool, SettingGroup::Modules, L"1", 0, 1, nullptr, 0},
     {L"Modules.WeatherCity", SettingType::String, SettingGroup::Modules, L"", 0, 0, nullptr, 0},
+    // Blank WeatherCity would otherwise let wttr.in infer location from IP — opt-in only.
+    {L"Modules.WeatherAllowIpLocation", SettingType::Bool, SettingGroup::Modules, L"0", 0, 1,
+     nullptr, 0},
     {L"Modules.WeatherFahrenheit", SettingType::Bool, SettingGroup::Modules, L"0", 0, 1, nullptr,
      0},
     {L"Modules.CalendarModule", SettingType::Bool, SettingGroup::Modules, L"1", 0, 1, nullptr, 0},

@@ -1,7 +1,7 @@
 Dynamic Island for Windows Lux — install
 
 Recommended (installer):
-  1. Run DynamicIslandLux-Setup-1.2.0.exe
+  1. Run DynamicIslandLux-Setup-1.2.1.exe
   2. Choose language (English / Українська / Русский) — wizard text and first-run app language follow this choice
   3. Finish the wizard (installs to %LOCALAPPDATA%\DynamicIslandLux\, no admin)
   4. Optional: enable “Start with Windows” in the wizard or later in Settings
@@ -27,13 +27,15 @@ Data (created on first launch):
 
 Uninstall:
   - Installed build: Settings → Apps → Dynamic Island for Windows Lux, or Start Menu uninstall
-    (also removes the HKCU Run and StartupApproved values, including ones created from Settings)
-  - Portable: exit from the tray, delete the exe folder, and delete the Run value "DynamicIslandLux" if you enabled autostart
-  - Optional: delete %AppData%\DynamicIslandLux\ and %LocalAppData%\DynamicIslandLux\
-    (settings, runtime, file tray, logs — the uninstaller leaves them)
+    Always removes the program, Start Menu / desktop shortcuts, and HKCU Run + StartupApproved.
+    Settings/runtime/logs under %AppData%\DynamicIslandLux\ and %LocalAppData%\DynamicIslandLux\
+    are kept unless you check “Also delete my settings and user data” (unchecked by default).
+    Silent: pass /DELETEUSERDATA=1 to wipe those folders.
+  - Portable: exit from the tray, then delete the exe folder; also remove the Run value
+    "DynamicIslandLux" if you enabled autostart, plus the two folders above if you want them gone
 
 Weather / lyrics / Quick Lookup contact wttr.in, lrclib.net, dictionaryapi.dev, Wikipedia, and Wiktionary.
-A blank weather city lets wttr.in guess a location from your IP address.
+A blank weather city uses IP geolocation only if you enable “Allow IP-based weather when city is blank”.
 
 Minimum OS: Windows 10 version 1809 (build 17763)+; Windows 11 recommended for acrylic backdrop.
 
