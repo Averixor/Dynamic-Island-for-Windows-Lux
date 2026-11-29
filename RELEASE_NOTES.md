@@ -1,19 +1,18 @@
-# Dynamic Island for Windows Lux — v1.2.2
+# Dynamic Island for Windows Lux — v1.2.3
 
 Windows application release.
 
-- **Tag:** `v1.2.2`
+- **Tag:** `v1.2.3`
 - **Date:** 2026-11-29
 
 The git tag is the source of truth for the release commit. Do not paste a commit hash here — editing the notes after the tag moves HEAD off the tag.
 
-## Highlights since v1.2.1
+## Highlights since v1.2.2
 
-- **Settings shell redesign** — Fluent layout: 840×620 window, full-height sidebar (200 DIP), search and page title above content, footer bar with aligned actions
-- **Global search** — matches across all categories with relevance sort, no duplicates, category label on each hit, optional match highlight
-- **Search jump** — activating a result selects its category, scrolls the row into view without moving the dialog window, and keeps the search query until cleared
-- **Navigation polish** — General-first sidebar order; rounded selected/hover nav with accent bar
-- **Themed search field** — no classic client-edge chrome; Esc clears the query, Enter jumps to the top match
+- **Review hardening** — safer `_vsnwprintf_s` usage; scaffold D2D paint without GDI BeginPaint/EndPaint (ValidateRect after paint); one-shot `D2DERR_RECREATE_TARGET` retry
+- **Settings UI polish** — Clock/Date format enum localization; CardTitle exhaustive for `/W4`; themed combo chrome; named DWM window-attribute constants
+- **Smoke resilience** — one mutex retry for `--smoke-test` / `--test-json`; `build.bat` also closes GitHub-renamed `Dynamic.Island.Lux.exe` downloads that share the session mutex
+- **Release naming** (from 1.2.2 packaging) — installer `DynamicIslandLux-x.y.z.exe`, portable `DynamicIslandLux-Portable-x.y.z.exe`
 
 ## Origin
 
@@ -46,8 +45,8 @@ See `app/README.md` → **Known limitations**. Dual-monitor soak and live dual-i
 
 ## Attachments (GitHub Release)
 
-- `DynamicIslandLux-1.2.2.exe` — installer (Inno, per-user, no admin; same AppId / `UsePreviousAppDir=yes` for in-place update)
-- `DynamicIslandLux-Portable-1.2.2.exe` — portable Release x64 (`/MT`), run without installing
+- `DynamicIslandLux-1.2.3.exe` — installer (Inno, per-user, no admin; same AppId / `UsePreviousAppDir=yes` for in-place update)
+- `DynamicIslandLux-Portable-1.2.3.exe` — portable Release x64 (`/MT`), run without installing
 - `LICENSE`
 - `NOTICE`
 - `INSTALL.txt`
@@ -65,4 +64,4 @@ app\build.bat
 scripts\make-release-assets.bat
 ```
 
-Verify Properties → Details on the exe shows **File version 1.2.2**, CompanyName Dynamic Island Lux, ProductName Dynamic Island for Windows Lux.
+Verify Properties → Details on the exe shows **File version 1.2.3**, CompanyName Dynamic Island Lux, ProductName Dynamic Island for Windows Lux.

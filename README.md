@@ -2,7 +2,7 @@
 
 Living pill overlay for Windows 10 / 11, inspired by the iPhone Dynamic Island. A Win32 application with its own settings, tray icon, and autostart.
 
-**Current release:** v1.2.2
+**Current release:** v1.2.3
 **License:** [MIT](LICENSE)
 
 ---
@@ -11,7 +11,7 @@ Living pill overlay for Windows 10 / 11, inspired by the iPhone Dynamic Island. 
 
 ### Recommended (installer)
 
-1. Download `DynamicIslandLux-1.2.2.exe` from the project release.
+1. Download `DynamicIslandLux-1.2.3.exe` from the project release.
 2. Run the wizard (per-user install to `%LOCALAPPDATA%\DynamicIslandLux\`, no admin).
 3. Optional: enable **Start with Windows** in the wizard or later in Settings.
 4. Tray icon appears — right-click for **Settings…** / **Show island**.
@@ -20,7 +20,7 @@ To update an existing install, run a newer installer exe — the wizard detects 
 
 ### Portable
 
-1. Download `DynamicIslandLux-Portable-1.2.2.exe` from the release.
+1. Download `DynamicIslandLux-Portable-1.2.3.exe` from the release.
 2. Put it somewhere permanent (for example `%LOCALAPPDATA%\DynamicIslandLux\`).
 3. Run it. Optional: enable autostart in Settings.
 
