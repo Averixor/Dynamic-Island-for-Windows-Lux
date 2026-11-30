@@ -464,6 +464,12 @@ bool SettingsControlIsEnabled(const wchar_t* key, const SettingsValueLookup& loo
     const std::wstring& effective = useThemes ? themes : appearance;
     return !EqualsNoCase(effective, L"none");
   }
+  if (KeyIs(key, L"Behavior.UnhideOnHover")) {
+    // Only meaningful when the island can auto-hide (idle timer or always-hide).
+    const std::wstring hide = lookup.Value(L"Behavior.AutoHideIdleSeconds");
+    const int seconds = hide.empty() ? 0 : _wtoi(hide.c_str());
+    return seconds != 0;
+  }
   if (KeyIs(key, L"Appearance.OffsetYExpanded")) {
     return EnabledFlag(lookup, L"Appearance.SeparateExpandedOffsetY");
   }
@@ -716,7 +722,9 @@ bool SettingsThemeSelfTest() {
         {L"Modules.Progress", L"0"},
         {L"Modules.HardwareMonitorModule", L"0"},
         {L"Modules.CalendarModule", L"0"},
+        {L"Behavior.AutoHideIdleSeconds", L"0"},
     });
+    check(!SettingsControlIsEnabled(L"Behavior.UnhideOnHover", off), L"unhide off when never auto-hide");
     check(!SettingsControlIsEnabled(L"Themes.CustomAccentHex", off), L"accent hex off unless custom");
     check(!SettingsControlIsEnabled(L"Themes.ContourBorderHex", off), L"border hex off unless default");
     check(!SettingsControlIsEnabled(L"Themes.PillBgColor", off), L"pill color off unless custom preset");
@@ -760,7 +768,9 @@ bool SettingsThemeSelfTest() {
         {L"Modules.Progress", L"1"},
         {L"Modules.HardwareMonitorModule", L"1"},
         {L"Modules.CalendarModule", L"1"},
+        {L"Behavior.AutoHideIdleSeconds", L"30"},
     });
+    check(SettingsControlIsEnabled(L"Behavior.UnhideOnHover", on), L"unhide on when auto-hide active");
     check(SettingsControlIsEnabled(L"Themes.CustomAccentHex", on), L"accent hex on");
     check(SettingsControlIsEnabled(L"Themes.ContourBorderHex", on), L"border hex on for default");
     check(SettingsControlIsEnabled(L"Themes.TextSecondaryColor", on), L"custom text on");
@@ -770,6 +780,10 @@ bool SettingsThemeSelfTest() {
     check(SettingsControlIsEnabled(L"Shortcuts.HideShowModifiers", on), L"hide modifiers on");
     check(SettingsControlIsEnabled(L"Modules.FirstDayOfWeek", on), L"first day on");
     check(SettingsControlIsEnabled(L"Modules.AlwaysOnTop", on), L"unknown key stays enabled");
+  }
+  {
+    MapLookup alwaysHide({{L"Behavior.AutoHideIdleSeconds", L"-1"}});
+    check(SettingsControlIsEnabled(L"Behavior.UnhideOnHover", alwaysHide), L"unhide on when always-hide");
   }
   {
     MapLookup bridgeOn({{L"Modules.MediaLikeBridge", L"1"}, {L"Modules.Notifications", L"0"}});

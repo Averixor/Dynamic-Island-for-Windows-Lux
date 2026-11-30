@@ -1,0 +1,412 @@
+# -*- coding: utf-8 -*-
+"""Generate settings_ui_help.inc.h with SettingHelp + GroupHelp."""
+from pathlib import Path
+
+# key -> (en, uk, ru)
+HELP = {
+    "Appearance.Position": (
+        "Where the island sits on the screen.",
+        "Де на екрані розташовується острів.",
+        "Где на экране располагается остров.",
+    ),
+    "Appearance.SizeScale": (
+        "Overall scale of the island relative to the default size.",
+        "Загальний масштаб острова відносно стандартного розміру.",
+        "Общий масштаб острова относительно стандартного размера.",
+    ),
+    "Appearance.AutoDpiScale": (
+        "Scale the island with the monitor DPI automatically.",
+        "Автоматично масштабувати острів за DPI монітора.",
+        "Автоматически масштабировать остров по DPI монитора.",
+    ),
+    "Appearance.OffsetX": (
+        "Horizontal nudge from the chosen position.",
+        "Горизонтальний зсув від обраної позиції.",
+        "Горизонтальный сдвиг от выбранной позиции.",
+    ),
+    "Appearance.OffsetY": (
+        "Vertical nudge from the chosen position.",
+        "Вертикальний зсув від обраної позиції.",
+        "Вертикальный сдвиг от выбранной позиции.",
+    ),
+    "Appearance.SeparateExpandedOffsetY": (
+        "Use a different vertical offset when the island is expanded.",
+        "Окремий вертикальний зсув для розгорнутого острова.",
+        "Отдельный вертикальный сдвиг для раскрытого острова.",
+    ),
+    "Appearance.OffsetYExpanded": (
+        "Vertical offset used only in the expanded state.",
+        "Вертикальний зсув лише для розгорнутого стану.",
+        "Вертикальный сдвиг только для раскрытого состояния.",
+    ),
+    "Appearance.TargetMonitor": (
+        "Which display shows the island.",
+        "На якому моніторі показувати острів.",
+        "На каком мониторе показывать остров.",
+    ),
+    "Appearance.ProgressStyle": (
+        "How download and task progress is drawn on the island.",
+        "Як малюється прогрес завантажень і задач на острові.",
+        "Как рисуется прогресс загрузок и задач на острове.",
+    ),
+    "Appearance.BackdropMaterial": (
+        "Override theme backdrop (auto uses Themes backdrop).",
+        "Перевизначити підложку теми (auto бере з Теми).",
+        "Переопределить подложку темы (auto берёт из Темы).",
+    ),
+    "Appearance.UseDirectComposition": (
+        "Use DirectComposition for smoother composition when available.",
+        "Використовувати DirectComposition для плавнішої композиції.",
+        "Использовать DirectComposition для более плавной композиции.",
+    ),
+    "Appearance.ShapeStyle": (
+        "Outer shape of the island (pill, Windows 11 flyout, or notch).",
+        "Зовнішня форма острова (пігулка, Windows 11 або виріз).",
+        "Внешняя форма острова (таблетка, Windows 11 или вырез).",
+    ),
+    "Appearance.BorderMergedMode": (
+        "Blend the island edge with the screen bezel when docked.",
+        "Злити край острова з рамкою екрана біля краю.",
+        "Слить край острова с рамкой экрана у края.",
+    ),
+    "Behavior.AlwaysOnTop": (
+        "Keep the island above other windows.",
+        "Тримати острів поверх інших вікон.",
+        "Держать остров поверх других окон.",
+    ),
+    "Behavior.AutoHideIdleSeconds": (
+        "Seconds of idle before hiding. 0 = never hide. -1 = hide until hover or an event.",
+        "Секунди простою до приховування. 0 = ніколи. -1 = ховати до наведення чи події.",
+        "Секунды простоя до скрытия. 0 = никогда. -1 = скрывать до наведения или события.",
+    ),
+    "Behavior.ExpandMode": (
+        "How a visible island expands media or the dashboard: hover, click, or both.",
+        "Як видимий острів розкриває медіа чи дашборд: наведенням, кліком чи обома.",
+        "Как видимый остров раскрывает медиа или дашборд: наведением, кликом или обоими.",
+    ),
+    "Behavior.UnhideOnHover": (
+        "After auto-hide, bring the island back when the pointer moves over its area. Not the same as Expand mode.",
+        "Після автоприховування показати острів, коли курсор над його зоною. Це не те саме, що Розкриття.",
+        "После автоскрытия показать остров, когда курсор над его зоной. Это не то же, что Раскрытие.",
+    ),
+    "Behavior.AllowDragMove": (
+        "Drag the island with the mouse to reposition it.",
+        "Перетягувати острів мишкою, щоб змінити позицію.",
+        "Перетаскивать остров мышью, чтобы сменить позицию.",
+    ),
+    "Behavior.AutoHideFullscreen": (
+        "Hide the island while a fullscreen app is in the foreground.",
+        "Ховати острів, коли на передньому плані повноекранний додаток.",
+        "Скрывать остров, когда на переднем плане полноэкранное приложение.",
+    ),
+    "Behavior.WheelStep": (
+        "Volume change per mouse-wheel notch over the island.",
+        "Крок гучності на один оберт коліщатка над островом.",
+        "Шаг громкости на один щелчок колеса над островом.",
+    ),
+    "Behavior.AppBlacklist": (
+        "Comma-separated exe names that suppress the island.",
+        "Список exe через кому, для яких острів ховається.",
+        "Список exe через запятую, для которых остров скрывается.",
+    ),
+    "Behavior.BlacklistMode": (
+        "Match blacklist against the foreground window or any running process.",
+        "Порівнювати чорний список з активним вікном чи будь-яким процесом.",
+        "Сверять чёрный список с активным окном или любым процессом.",
+    ),
+    "Behavior.ClickThroughModifier": (
+        "Hold this modifier to click through the island to windows below.",
+        "Утримуйте цей модифікатор, щоб клікати крізь острів на вікна під ним.",
+        "Удерживайте этот модификатор, чтобы кликать сквозь остров на окна под ним.",
+    ),
+    "Animations.ExpandedMediaTransitions": (
+        "Animate transitions inside the expanded media view.",
+        "Анімувати переходи в розгорнутому медіавигляді.",
+        "Анимировать переходы в раскрытом медиавиде.",
+    ),
+    "Animations.TargetFPS": (
+        "Preferred animation frame rate (auto follows the display).",
+        "Бажана частота кадрів анімації (auto — як у дисплея).",
+        "Желаемая частота кадров анимации (auto — как у дисплея).",
+    ),
+    "Animations.AnimationStyle": (
+        "Motion character: snappy, smooth, or reduced.",
+        "Характер руху: різкий, плавний або зменшений.",
+        "Характер движения: резкий, плавный или уменьшенный.",
+    ),
+    "Animations.AnimationSpeed": (
+        "How fast expand, hide, and spring animations run.",
+        "Швидкість анімацій розгортання, приховування та пружин.",
+        "Скорость анимаций раскрытия, скрытия и пружин.",
+    ),
+    "Themes.BackdropMaterial": (
+        "Frosted backdrop behind the island: acrylic, blur, mica, solid, or none.",
+        "Підложка за островом: acrylic, blur, mica, solid або none.",
+        "Подложка за островом: acrylic, blur, mica, solid или none.",
+    ),
+    "Themes.BackdropTint": (
+        "How strongly the pill color tints the frosted backdrop.",
+        "Наскільки сильно колір пігулки тонує підложку.",
+        "Насколько сильно цвет таблетки тонирует подложку.",
+    ),
+    "Themes.BackdropFillOpacity": (
+        "Opacity of the frosted backdrop layer (higher = more solid).",
+        "Непрозорість шару підложки (більше = щільніше).",
+        "Непрозрачность слоя подложки (больше = плотнее).",
+    ),
+    "Themes.PillOpacity": (
+        "Overall opacity of the island surface.",
+        "Загальна непрозорість поверхні острова.",
+        "Общая непрозрачность поверхности острова.",
+    ),
+    "Themes.TintIntensity": (
+        "Strength of color tint on the island fill.",
+        "Сила кольорового тону заливки острова.",
+        "Сила цветового тона заливки острова.",
+    ),
+    "Themes.TextScale": (
+        "Scale all island text relative to the default size.",
+        "Масштаб усього тексту острова відносно стандартного.",
+        "Масштаб всего текста острова относительно стандартного.",
+    ),
+    "Themes.AdaptiveTheme": (
+        "Sample the wallpaper near the island and adapt pill and text colors.",
+        "Брати колір шпалер біля острова й підлаштовувати пігулку та текст.",
+        "Брать цвет обоев у острова и подстраивать таблетку и текст.",
+    ),
+    "Themes.ThemePreset": (
+        "Built-in color preset, or custom colors below.",
+        "Готова палітра кольорів або власні кольори нижче.",
+        "Готовая палитра цветов или свои цвета ниже.",
+    ),
+    "Themes.AccentColorMode": (
+        "Accent from system, auto from media art, or a custom hex.",
+        "Акцент із системи, авто з обкладинки медіа чи власний hex.",
+        "Акцент из системы, авто с обложки медиа или свой hex.",
+    ),
+    "Themes.CustomAccentHex": (
+        "Custom accent color when Accent mode is Custom.",
+        "Власний акцентний колір, коли режим Акценту — Custom.",
+        "Свой акцентный цвет, когда режим Акцента — Custom.",
+    ),
+    "Themes.AccentBloom": (
+        "Glow strength of the accent bloom on the surface.",
+        "Сила світіння акцентного bloom на поверхні.",
+        "Сила свечения акцентного bloom на поверхности.",
+    ),
+    "Themes.MaterialDepth": (
+        "Subtle depth layers and bloom on the pill surface.",
+        "Легка глибина й bloom на поверхні пігулки.",
+        "Лёгкая глубина и bloom на поверхности таблетки.",
+    ),
+    "Themes.DropShadow": (
+        "Soft drop shadow under the island.",
+        "М’яка тінь під островом.",
+        "Мягкая тень под островом.",
+    ),
+    "Themes.ClockAccentGlow": (
+        "Accent glow on the clock digits.",
+        "Акцентне світіння цифр годинника.",
+        "Акцентное свечение цифр часов.",
+    ),
+    "Themes.ContourBorderMode": (
+        "Island outline: default hex, follow accent, or none.",
+        "Контур острова: hex за замовчуванням, акцент або без.",
+        "Контур острова: hex по умолчанию, акцент или без.",
+    ),
+    "Themes.ContourBorderHex": (
+        "Border color when contour mode uses the default hex.",
+        "Колір контуру, коли режим використовує hex за замовчуванням.",
+        "Цвет контура, когда режим использует hex по умолчанию.",
+    ),
+    "Themes.PillBgColor": (
+        "Pill background color for the custom theme preset.",
+        "Колір фону пігулки для пресету custom.",
+        "Цвет фона таблетки для пресета custom.",
+    ),
+    "Themes.TextPrimaryColor": (
+        "Primary text color for the custom theme preset.",
+        "Основний колір тексту для пресету custom.",
+        "Основной цвет текста для пресета custom.",
+    ),
+    "Themes.TextSecondaryColor": (
+        "Secondary / muted text color for the custom theme preset.",
+        "Другорядний колір тексту для пресету custom.",
+        "Вторичный цвет текста для пресета custom.",
+    ),
+    "Themes.FontFamily": (
+        "Font family for island text (blank = system default).",
+        "Шрифт тексту острова (порожньо = системний).",
+        "Шрифт текста острова (пусто = системный).",
+    ),
+    "Themes.CalendarAccent": (
+        "Which accent drives calendar highlights.",
+        "Який акцент підсвічує календар.",
+        "Какой акцент подсвечивает календарь.",
+    ),
+    "Indicators.PrivacyDots": (
+        "Show privacy dots when mic or camera is in use.",
+        "Показувати крапки приватності, коли мікрофон чи камера активні.",
+        "Показывать точки приватности, когда микрофон или камера активны.",
+    ),
+    "Indicators.PrivacyDotsMic": (
+        "Include the microphone in privacy indicators.",
+        "Враховувати мікрофон у індикаторах приватності.",
+        "Учитывать микрофон в индикаторах приватности.",
+    ),
+    "Indicators.PrivacyDotsCam": (
+        "Include the camera in privacy indicators.",
+        "Враховувати камеру в індикаторах приватності.",
+        "Учитывать камеру в индикаторах приватности.",
+    ),
+    "General.Language": (
+        "Language of the settings UI and island strings.",
+        "Мова інтерфейсу налаштувань і рядків острова.",
+        "Язык интерфейса настроек и строк острова.",
+    ),
+    "General.PerformanceProfile": (
+        "Balance between visual quality and CPU/GPU cost.",
+        "Баланс між якістю картинки та навантаженням CPU/GPU.",
+        "Баланс между качеством картинки и нагрузкой CPU/GPU.",
+    ),
+    "General.LaunchAtStartup": (
+        "Start Lux automatically when you sign in to Windows.",
+        "Запускати Lux автоматично після входу в Windows.",
+        "Запускать Lux автоматически после входа в Windows.",
+    ),
+    "app.version": (
+        "Installed application version (read-only).",
+        "Версія встановленої програми (лише перегляд).",
+        "Версия установленной программы (только просмотр).",
+    ),
+}
+
+# Module / shortcut keys — concise templates
+MODULE_ON = (
+    "Enable or disable this island module.",
+    "Увімкнути або вимкнути цей модуль острова.",
+    "Включить или выключить этот модуль острова.",
+)
+
+EXTRA = {
+    "Modules.Media": ("Show Now Playing media on the island.", "Показувати Now Playing на острові.", "Показывать Now Playing на острове."),
+    "Modules.MediaAutoExpand": ("Expand the island automatically when the track changes.", "Автоматично розгортати острів при зміні треку.", "Автоматически раскрывать остров при смене трека."),
+    "Modules.MediaLikeBridge": ("Bridge like/dislike actions to the media player when supported.", "Міст like/dislike до плеєра, якщо підтримується.", "Мост like/dislike к плееру, если поддерживается."),
+    "Modules.MediaLikeBridgePort": ("Local TCP port for the media like bridge.", "Локальний TCP-порт для like-мосту.", "Локальный TCP-порт для like-моста."),
+    "Modules.MediaExpandBlocklist": ("Apps that should not trigger media auto-expand.", "Додатки, для яких не робити авторозгортання медіа.", "Приложения, для которых не делать автораскрытие медиа."),
+    "Modules.Volume": ("Show volume HUD on the island.", "Показувати гучність на острові.", "Показывать громкость на острове."),
+    "Modules.Clipboard": ("Show clipboard / screenshot toasts on the island.", "Показувати тости буфера / скріншотів на острові.", "Показывать тосты буфера / скриншотов на острове."),
+    "Modules.Battery": ("Show low-battery alerts on the island.", "Показувати попередження про батарею на острові.", "Показывать предупреждения о батарее на острове."),
+    "Modules.Progress": ("Show download and task progress on the island.", "Показувати прогрес завантажень і задач на острові.", "Показывать прогресс загрузок и задач на острове."),
+    "Modules.StatusCountdownProgress": ("Thin countdown bar under short-lived status pills.", "Тонкий таймер під короткочасними статусними пігулками.", "Тонкий таймер под кратковременными статусными таблетками."),
+    "Modules.CapsLock": ("Show Caps/Num Lock change toasts.", "Показувати тости зміни Caps/Num Lock.", "Показывать тосты смены Caps/Num Lock."),
+    "Modules.Weather": ("Show weather in the idle strip.", "Показувати погоду в смужці простою.", "Показывать погоду в полоске простоя."),
+    "Modules.WeatherCity": ("City name for weather lookup (blank uses defaults).", "Місто для погоди (порожньо — значення за замовчуванням).", "Город для погоды (пусто — значения по умолчанию)."),
+    "Modules.WeatherAllowIpLocation": ("Allow wttr.in to infer location from IP when city is blank.", "Дозволити wttr.in визначати місто за IP, якщо поле порожнє.", "Разрешить wttr.in определять город по IP, если поле пусто."),
+    "Modules.WeatherFahrenheit": ("Show temperature in Fahrenheit instead of Celsius.", "Показувати температуру в °F замість °C.", "Показывать температуру в °F вместо °C."),
+    "Modules.CalendarModule": ("Show calendar in the expanded island.", "Показувати календар у розгорнутому острові.", "Показывать календарь в раскрытом острове."),
+    "Modules.HardwareMonitorModule": ("Show CPU/RAM/GPU metrics in the expanded island.", "Показувати CPU/RAM/GPU у розгорнутому острові.", "Показывать CPU/RAM/GPU в раскрытом острове."),
+    "Modules.ShowMetricText": ("Show numeric metric labels next to hardware icons.", "Показувати числові підписи біля іконок моніторингу.", "Показывать числовые подписи рядом с иконками мониторинга."),
+    "Modules.BluetoothIndicator": ("Show Bluetooth device connect toasts.", "Показувати тости підключення Bluetooth.", "Показывать тосты подключения Bluetooth."),
+    "Modules.BluetoothShowBattery": ("Show Bluetooth accessory battery when available.", "Показувати заряд Bluetooth-аксесуара, якщо відомо.", "Показывать заряд Bluetooth-аксессуара, если известно."),
+    "Modules.DoNotDisturbIndicator": ("Show Do Not Disturb status on the island.", "Показувати статус «Не турбувати» на острові.", "Показывать статус «Не беспокоить» на острове."),
+    "Modules.NotificationRespectDnD": ("Suppress notification toasts while Do Not Disturb is on.", "Не показувати сповіщення, коли увімкнено «Не турбувати».", "Не показывать уведомления, когда включено «Не беспокоить»."),
+    "Modules.Notifications": ("Mirror Windows notifications on the island.", "Дублювати сповіщення Windows на острові.", "Дублировать уведомления Windows на острове."),
+    "Modules.MessengerApps": ("App names treated as messenger notifications (comma-separated).", "Назви месенджерів через кому для правильної класифікації.", "Имена мессенджеров через запятую для классификации."),
+    "Modules.TimerModule": ("Focus / pomodoro timer on the island.", "Таймер фокусу / помодоро на острові.", "Таймер фокуса / помодоро на острове."),
+    "Modules.TimerContourProgress": ("Draw focus progress on the island contour.", "Малювати прогрес фокусу на контурі острова.", "Рисовать прогресс фокуса на контуре острова."),
+    "Modules.MediaPillClock": ("Show the clock on the collapsed media pill.", "Показувати годинник на згорнутій медіа-пігулці.", "Показывать часы на свёрнутой медиа-таблетке."),
+    "Modules.MediaPillDate": ("Show the date on the collapsed media pill.", "Показувати дату на згорнутій медіа-пігулці.", "Показывать дату на свёрнутой медиа-таблетке."),
+    "Modules.ClockFormat": ("12-hour or 24-hour clock format.", "Формат годинника 12 або 24 години.", "Формат часов 12 или 24 часа."),
+    "Modules.DateFormat": ("How the date is formatted on the pill.", "Формат дати на пігулці.", "Формат даты на таблетке."),
+    "Modules.ShowSeconds": ("Include seconds in the clock.", "Показувати секунди на годиннику.", "Показывать секунды на часах."),
+    "Modules.DateFirst": ("Put the date before the clock on the pill.", "Ставити дату перед годинником на пігулці.", "Ставить дату перед часами на таблетке."),
+    "Modules.FirstDayOfWeek": ("First day of the week in the calendar.", "Перший день тижня в календарі.", "Первый день недели в календаре."),
+    "Modules.QuickLookup": ("Enable Quick Lookup overlay and its hotkey.", "Увімкнути швидкий пошук і його гарячу клавішу.", "Включить быстрый поиск и его горячую клавишу."),
+    "Modules.Lyrics": ("Fetch and show song lyrics.", "Завантажувати й показувати текст пісні.", "Загружать и показывать текст песни."),
+    "Modules.KaraokeLyrics": ("Highlight the current lyric line in karaoke style.", "Підсвічувати поточний рядок у стилі караоке.", "Подсвечивать текущую строку в стиле караоке."),
+    "Modules.KaraokeLetterGlow": ("Letter-by-letter glow while karaoke lyrics advance.", "Світіння літер під час караоке-рядка.", "Свечение букв во время караоке-строки."),
+    "Modules.LyricsNeighborLinesVisible": ("Show previous and next lyric lines around the current one.", "Показувати сусідні рядки тексту навколо поточного.", "Показывать соседние строки текста вокруг текущей."),
+    "Modules.LyricsOffsetMs": ("Manual lyrics sync offset in milliseconds.", "Зсув синхронізації тексту в мілісекундах.", "Сдвиг синхронизации текста в миллисекундах."),
+    "Modules.LyricsOffsetBluetoothMs": ("Extra lyrics offset when audio is on Bluetooth.", "Додатковий зсув тексту для Bluetooth-аудіо.", "Дополнительный сдвиг текста для Bluetooth-аудио."),
+    "Modules.LyricsCache": ("Cache downloaded lyrics on disk.", "Кешувати завантажений текст на диску.", "Кэшировать загруженный текст на диске."),
+    "Modules.LyricsCacheMaxMB": ("Maximum disk size for the lyrics cache.", "Максимальний розмір кешу текстів на диску.", "Максимальный размер кэша текстов на диске."),
+    "Modules.CollapsedLyrics": ("Show lyrics on the collapsed media pill when possible.", "Показувати текст на згорнутій медіа-пігулці.", "Показывать текст на свёрнутой медиа-таблетке."),
+    "Modules.LyricsPinnedFirst": ("Prefer the lyrics tab when opening expanded media.", "Відкривати розгорнуте медіа з вкладки тексту.", "Открывать раскрытое медиа со вкладки текста."),
+    "Modules.MediaTabLyrics": ("Show the Lyrics tab in expanded media.", "Показувати вкладку тексту в розгорнутому медіа.", "Показывать вкладку текста в раскрытом медиа."),
+    "Modules.FileTrayModule": ("File drop tray on the island.", "Лоток файлів на острові.", "Лоток файлов на острове."),
+    "Modules.FileTrayMaxItems": ("Maximum items kept in the file tray.", "Максимум елементів у лотку файлів.", "Максимум элементов в лотке файлов."),
+    "Modules.FileTrayPersist": ("Remember file tray items across restarts.", "Зберігати лоток файлів між перезапусками.", "Сохранять лоток файлов между перезапусками."),
+    "Modules.GameOverlay": ("Show lightweight game performance overlay metrics.", "Показувати легкі метрики ігрового оверлея.", "Показывать лёгкие метрики игрового оверлея."),
+    "Modules.GameOverlayShowFps": ("Include FPS in the game overlay.", "Показувати FPS в ігровому оверлеї.", "Показывать FPS в игровом оверлее."),
+    "Modules.GameOverlayShowCpu": ("Include CPU in the game overlay.", "Показувати CPU в ігровому оверлеї.", "Показывать CPU в игровом оверлее."),
+    "Modules.GameOverlayShowGpu": ("Include GPU in the game overlay.", "Показувати GPU в ігровому оверлеї.", "Показывать GPU в игровом оверлее."),
+    "Modules.GameOverlayShowRam": ("Include RAM in the game overlay.", "Показувати RAM в ігровому оверлеї.", "Показывать RAM в игровом оверлее."),
+    "Modules.GameOverlayShowDisk": ("Include disk in the game overlay.", "Показувати диск в ігровому оверлеї.", "Показывать диск в игровом оверлее."),
+    "Modules.GameOverlayCompact": ("Use a more compact game overlay layout.", "Компактніший вигляд ігрового оверлея.", "Более компактный вид игрового оверлея."),
+    "Shortcuts.LookupModifiers": ("Modifier keys for the Quick Lookup hotkey.", "Модифікатори для гарячої клавіші швидкого пошуку.", "Модификаторы для горячей клавиши быстрого поиска."),
+    "Shortcuts.LookupKey": ("Key for the Quick Lookup hotkey (e.g. Space).", "Клавіша швидкого пошуку (наприклад Space).", "Клавиша быстрого поиска (например Space)."),
+    "Shortcuts.HideShowHotkeyEnabled": ("Enable the hotkey that hides or shows the island.", "Увімкнути гарячу клавішу сховати/показати острів.", "Включить горячую клавишу скрыть/показать остров."),
+    "Shortcuts.HideShowModifiers": ("Modifier keys for the hide/show island hotkey.", "Модифікатори для гарячої клавіші сховати/показати.", "Модификаторы для горячей клавиши скрыть/показать."),
+    "Shortcuts.HideShowKey": ("Key for the hide/show island hotkey.", "Клавіша сховати/показати острів.", "Клавиша скрыть/показать остров."),
+}
+
+HELP.update(EXTRA)
+
+GROUPS = {
+    "General": ("Language, startup, and performance.", "Мова, автозапуск і продуктивність.", "Язык, автозапуск и производительность."),
+    "Appearance": ("Position, size, shape, and monitor.", "Позиція, розмір, форма та монітор.", "Позиция, размер, форма и монитор."),
+    "Themes": ("Colors, backdrop, and visual materials.", "Кольори, підложка та матеріали.", "Цвета, подложка и материалы."),
+    "Animations": ("Motion style, speed, and frame rate.", "Стиль, швидкість і частота анімацій.", "Стиль, скорость и частота анимаций."),
+    "Behavior": ("Topmost, auto-hide, expand, and click-through.", "Поверх вікон, автоприховування, розкриття.", "Поверх окон, автоскрытие, раскрытие."),
+    "Shortcuts": ("Global hotkeys for lookup and hide/show.", "Глобальні гарячі клавіші пошуку та сховати/показати.", "Глобальные горячие клавиши поиска и скрыть/показать."),
+    "Modules": ("Feature modules shown on the island.", "Модулі функцій на острові.", "Модули функций на острове."),
+    "Indicators": ("Privacy mic/camera indicators.", "Індикатори мікрофона й камери.", "Индикаторы микрофона и камеры."),
+    "Runtime": ("Internal runtime options.", "Службові параметри часу виконання.", "Служебные параметры времени выполнения."),
+}
+
+
+def esc(s: str) -> str:
+    return s.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def emit_pick(en, uk, ru) -> str:
+    return f'Pick(lang, L"{esc(en)}", L"{esc(uk)}", L"{esc(ru)}")'
+
+
+keys = Path("app/settings_schema.h").read_text(encoding="utf-8")
+import re
+
+schema_keys = re.findall(r'\{L"([A-Za-z][A-Za-z0-9_.]*)"\s*,\s*SettingType::', keys)
+missing = [k for k in schema_keys if k not in HELP]
+if missing:
+    raise SystemExit("Missing help for: " + ", ".join(missing))
+
+lines = []
+lines.append("// Generated by scripts/_gen_setting_help.py — do not hand-edit bulk entries.")
+lines.append("inline const wchar_t* GroupHelp(Lang lang, SettingGroup g) {")
+lines.append("  switch (g) {")
+for name, (en, uk, ru) in GROUPS.items():
+    lines.append(f"  case SettingGroup::{name}:")
+    lines.append(f"    return {emit_pick(en, uk, ru)};")
+lines.append("  }")
+lines.append("  // Exhaustive: new SettingGroup values must get a GroupHelp case.")
+lines.append("  return Pick(lang, L\"Other settings.\", L\"Інші налаштування.\", L\"Прочие настройки.\");")
+lines.append("}")
+lines.append("")
+lines.append("inline const wchar_t* SettingHelp(Lang lang, const wchar_t* key) {")
+lines.append("  if (!key || !key[0]) {")
+lines.append(f'    return {emit_pick("Setting", "Налаштування", "Настройка")};')
+lines.append("  }")
+for k in schema_keys:
+    en, uk, ru = HELP[k]
+    lines.append(f'  if (wcscmp(key, L"{k}") == 0) {{')
+    lines.append(f"    return {emit_pick(en, uk, ru)};")
+    lines.append("  }")
+lines.append(f'  return {emit_pick("No description yet.", "Опису ще немає.", "Описания пока нет.")};')
+lines.append("}")
+lines.append("")
+
+out = Path("app/settings_ui_help.inc.h")
+out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+print(f"Wrote {out} ({len(schema_keys)} keys)")

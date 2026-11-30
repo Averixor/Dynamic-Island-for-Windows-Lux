@@ -13372,9 +13372,27 @@ struct KaraokeLayoutCache {
 struct MarqueeLayoutCache {
     std::wstring text;
     IDWriteTextFormat* format = nullptr;
-    float wrapWidth = 0.0f;
+    // Stable layout box height (not live rect height each frame).
+    float layoutHeight = 0.0f;
     ComPtr<IDWriteTextLayout> layout;
     DWRITE_TEXT_METRICS metrics{};
+};
+// Freezes side notification W/H while the same toast is visible so center-height
+// springs cannot reflow the capsule every frame (marquee vertical jitter).
+struct SideNoticeGeomCache {
+    bool valid = false;
+    double raisedAt = 0.0;
+    uint64_t seq = 0;
+    float width = 0.0f;
+    float height = 0.0f;
+    float sizeScale = 0.0f;
+    float textScale = 0.0f;
+    float dpi = 0.0f;
+    std::wstring fontFamily;
+    std::wstring language;
+    std::wstring app;
+    std::wstring title;
+    std::wstring body;
 };
 struct IdleStripMetrics {
     float clockWidth = 0.0f;
@@ -20407,17 +20425,20 @@ private:
         if (!format || !brush || text.empty()) {
             return;
         }
-        const float wrapHeight = rect.bottom - rect.top;
-        if (cache.text != text || cache.format != format ||
-            std::fabs(cache.wrapWidth - wrapHeight) > 0.01f || !cache.layout) {
+        const float rectH = std::max(1.0f, rect.bottom - rect.top);
+        // Recreate only when text/format change. Layout height is frozen at first
+        // create so oscillating rect height cannot shift CENTER baselines.
+        if (cache.text != text || cache.format != format || !cache.layout) {
             cache.layout.Reset();
+            const float layoutH = rectH;
             dwriteFactory_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()),
-                                             format, 2000.0f, wrapHeight, &cache.layout);
+                                             format, 2000.0f, layoutH, &cache.layout);
             cache.text = text;
             cache.format = format;
-            cache.wrapWidth = wrapHeight;
+            cache.layoutHeight = layoutH;
             cache.metrics = {};
             if (cache.layout) {
+                cache.layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
                 cache.layout->GetMetrics(&cache.metrics);
             }
         }
@@ -20428,21 +20449,22 @@ private:
         if (available <= 1.0f) {
             return;
         }
+        const float y = std::floor(rect.top + (rectH - cache.metrics.height) * 0.5f);
         D2D1_RECT_F clipRect = rect;
         clipRect.top -= 10.0f;
         clipRect.bottom += 10.0f;
         target_->PushAxisAlignedClip(clipRect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         const float textW = cache.metrics.widthIncludingTrailingWhitespace;
         if (!forceScroll && textW <= available) {
-            target_->DrawTextLayout(D2D1::Point2F(rect.left, rect.top), cache.layout.Get(), brush,
+            target_->DrawTextLayout(D2D1::Point2F(rect.left, y), cache.layout.Get(), brush,
                                     D2D1_DRAW_TEXT_OPTIONS_NONE);
         } else {
             const float cycle = textW + std::max(28.0f, available * 0.35f);
             const float offset = std::fmod(static_cast<float>(now) * speed, cycle);
-            target_->DrawTextLayout(D2D1::Point2F(rect.left - offset, rect.top), cache.layout.Get(),
+            target_->DrawTextLayout(D2D1::Point2F(rect.left - offset, y), cache.layout.Get(), brush,
+                                    D2D1_DRAW_TEXT_OPTIONS_NONE);
+            target_->DrawTextLayout(D2D1::Point2F(rect.left - offset + cycle, y), cache.layout.Get(),
                                     brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
-            target_->DrawTextLayout(D2D1::Point2F(rect.left - offset + cycle, rect.top),
-                                    cache.layout.Get(), brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
         }
         target_->PopAxisAlignedClip();
     }
@@ -24803,21 +24825,52 @@ DWORD WINAPI RenderThreadProc(void*) {
             }
         }
         const float sizeScale = std::max(0.01f, frame.sizeScale);
-        auto fitSideNotice = [&](Activity& act, bool systemNotice) {
+        static SideNoticeGeomCache s_leftNoticeGeom;
+        static SideNoticeGeomCache s_rightNoticeGeom;
+        const float monitorDpi = g_monitorDpiFactor.load(std::memory_order_relaxed);
+        auto sideNoticeMetricsMatch = [&](const SideNoticeGeomCache& cache) {
+            return cache.valid && std::fabs(cache.sizeScale - frame.sizeScale) < 0.001f &&
+                   std::fabs(cache.textScale - frame.textScale) < 0.001f &&
+                   std::fabs(cache.dpi - monitorDpi) < 0.001f && cache.fontFamily == frame.fontFamily &&
+                   cache.language == frame.language;
+        };
+        auto sideNoticeIdentityMatch = [&](const SideNoticeGeomCache& cache,
+                                           const NotificationSnapshot& notice) {
+            return cache.valid && cache.seq == notice.seq &&
+                   std::fabs(cache.raisedAt - notice.raisedAt) < 1e-9 && cache.app == notice.app &&
+                   cache.title == notice.title && cache.body == notice.body;
+        };
+        auto fitSideNotice = [&](Activity& act, bool systemNotice, SideNoticeGeomCache& cache) {
             const NotificationSnapshot& notice =
                 systemNotice ? snapshot.systemNotification : snapshot.notification;
+            if (sideNoticeIdentityMatch(cache, notice) && sideNoticeMetricsMatch(cache)) {
+                act.width = cache.width;
+                act.height = cache.height;
+                return;
+            }
+            // Activation cap: strip base height (never live heightSpring.value / mid-expand
+            // primary). primary.height here is the center *target* size; still prefer strip
+            // so a toast that arrives during expand/collapse freezes at a stable height.
             const float capW = std::min(act.width / sizeScale, 280.0f);
-            const float capH = std::min(act.height / sizeScale, std::max(44.0f, primary.height / sizeScale));
+            const float stripH = IdleStripLayout::kHeight;
+            const float capH = std::min(act.height / sizeScale, std::max(44.0f, stripH));
             const auto fit = renderer.MeasureNotificationCard(notice, frame, capW, capH);
             act.width = std::min(fit.width, capW) * sizeScale;
             act.height = std::min(fit.height, capH) * sizeScale;
+            cache.valid = true;
+            cache.raisedAt = notice.raisedAt;
+            cache.seq = notice.seq;
+            cache.width = act.width;
+            cache.height = act.height;
+            cache.sizeScale = frame.sizeScale;
+            cache.textScale = frame.textScale;
+            cache.dpi = monitorDpi;
+            cache.fontFamily = frame.fontFamily;
+            cache.language = frame.language;
+            cache.app = notice.app;
+            cache.title = notice.title;
+            cache.body = notice.body;
         };
-        if (leftPill && leftPill->kind == IslandKind::Notification) {
-            fitSideNotice(*leftPill, true);
-        }
-        if (rightPill && rightPill->kind == IslandKind::Notification) {
-            fitSideNotice(*rightPill, false);
-        }
         const bool fullscreenSuppressed =
             isFullscreen && !g_fullscreenOverrideVisible.load(std::memory_order_relaxed);
         if ((isHidden || fullscreenSuppressed) && !privacyActive && !pinned && !isHoverExpanded && !isTransientAlert) {
@@ -24825,6 +24878,17 @@ DWORD WINAPI RenderThreadProc(void*) {
             primary.height = 0.0f;
             leftPill.reset();
             rightPill.reset();
+        }
+        // Fit after hide clears so caches drop when the slot is empty (repeat ping remasures).
+        if (leftPill && leftPill->kind == IslandKind::Notification) {
+            fitSideNotice(*leftPill, true, s_leftNoticeGeom);
+        } else {
+            s_leftNoticeGeom = {};
+        }
+        if (rightPill && rightPill->kind == IslandKind::Notification) {
+            fitSideNotice(*rightPill, false, s_rightNoticeGeom);
+        } else {
+            s_rightNoticeGeom = {};
         }
         // Springs track the center island only. Side pills are seam-anchored.
         float targetWidth = primary.width;

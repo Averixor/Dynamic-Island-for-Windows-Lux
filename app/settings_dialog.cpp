@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "comdlg32.lib")
 #pragma comment(lib, "uxtheme.lib")
 
@@ -59,10 +60,13 @@ constexpr int kFooterH = 56;
 constexpr int kFooterBtnW = 100;
 constexpr int kPageTitleH = 26;
 constexpr int kContentPad = 20;
-constexpr int kRowH = 34;
+constexpr int kRowH = 38;
 constexpr int kHeaderH = 22;
-constexpr int kControlH = 24;
+// 24px clipped ClearType glyphs (white fringe under combo text) and cramped checkboxes.
+constexpr int kControlH = 28;
 constexpr int kPreviewH = 118;
+constexpr int kMaxControlW = 280;
+constexpr int kMaxLabelW = 300;
 
 constexpr SettingGroup kNavOrder[] = {
     SettingGroup::General,    SettingGroup::Themes,     SettingGroup::Appearance, SettingGroup::Modules,
@@ -111,6 +115,7 @@ struct DialogState {
   HWND cancelBtn = nullptr;
   HWND applyBtn = nullptr;
   HWND resetBtn = nullptr;
+  HWND tooltip = nullptr;
   std::vector<NavItem> nav;
   std::vector<CardHead> headers;
   std::vector<RowRef> rows;
@@ -475,7 +480,8 @@ void SetSliderValue(HWND hwnd, SliderState& data, int value, bool notify) {
 
 int SliderValueFromX(const SliderState& data, const RECT& rc, int x, int dpi) {
   const int labelW = MulDiv(58, dpi > 0 ? dpi : 96, 96);
-  const int pad = MulDiv(2, dpi > 0 ? dpi : 96, 96);
+  const int radius = (std::max)(5, MulDiv(7, dpi > 0 ? dpi : 96, 96));
+  const int pad = (std::max)(radius, MulDiv(2, dpi > 0 ? dpi : 96, 96));
   const int left = rc.left + pad;
   const int right = rc.right - labelW - pad;
   if (right <= left || data.maxValue <= data.minValue) {
@@ -495,7 +501,8 @@ void PaintSlider(HWND hwnd, HDC hdc, const DialogState& st, const SliderState& d
   }
   const bool enabled = IsWindowEnabled(hwnd) != FALSE;
   const int labelW = MulDiv(58, dpi, 96);
-  const int pad = MulDiv(2, dpi, 96);
+  const int radius = (std::max)(5, MulDiv(7, dpi, 96));
+  const int pad = (std::max)(radius, MulDiv(2, dpi, 96));
   const int trackH = (std::max)(4, MulDiv(4, dpi, 96));
   RECT track = {rc.left + pad, (rc.top + rc.bottom - trackH) / 2, rc.right - labelW - pad,
                 (rc.top + rc.bottom - trackH) / 2 + trackH};
@@ -516,7 +523,6 @@ void PaintSlider(HWND hwnd, HDC hdc, const DialogState& st, const SliderState& d
     FillRect(hdc, &fill, fillBrush);
     DeleteObject(fillBrush);
   }
-  const int radius = (std::max)(5, MulDiv(7, dpi, 96));
   const int cx = fill.right;
   const int cy = (rc.top + rc.bottom) / 2;
   HBRUSH thumb = CreateSolidBrush(enabled ? st.palette.accent : st.palette.muted);
@@ -766,9 +772,12 @@ void PaintCheckbox(HWND hwnd, HDC hdc, const DialogState& st) {
   RECT rc = {};
   GetClientRect(hwnd, &rc);
   const int dpi = st.dpi > 0 ? st.dpi : 96;
-  const int box = (std::max)(14, MulDiv(16, dpi, 96));
-  const int boxTop = (std::max)(0, static_cast<int>(rc.bottom - rc.top - box) / 2);
-  RECT boxRc = {rc.left, rc.top + boxTop, rc.left + box, rc.top + boxTop + box};
+  const int rowH = (std::max)(1, static_cast<int>(rc.bottom - rc.top));
+  // Keep the box fully inside the client (pen + focus ring need inset).
+  const int inset = (std::max)(1, MulDiv(2, dpi, 96));
+  const int box = (std::min)((std::max)(14, MulDiv(16, dpi, 96)), (std::max)(12, rowH - inset * 2));
+  const int boxTop = rc.top + (std::max)(inset, (rowH - box) / 2);
+  RECT boxRc = {rc.left + inset, boxTop, rc.left + inset + box, boxTop + box};
   const bool enabled = IsWindowEnabled(hwnd) != FALSE;
   const bool checked = SendMessageW(hwnd, BM_GETCHECK, 0, 0) == BST_CHECKED;
   const bool hot = GetPropW(hwnd, kHotProp) != nullptr;
@@ -780,7 +789,9 @@ void PaintCheckbox(HWND hwnd, HDC hdc, const DialogState& st) {
   HPEN pen = CreatePen(PS_SOLID, 1, !enabled ? st.palette.muted : (hot || checked ? st.palette.accent : st.palette.border));
   HGDIOBJ oldBrush = fill ? SelectObject(hdc, fill) : nullptr;
   HGDIOBJ oldPen = pen ? SelectObject(hdc, pen) : nullptr;
-  RoundRect(hdc, boxRc.left, boxRc.top, boxRc.right, boxRc.bottom, MulDiv(4, dpi, 96), MulDiv(4, dpi, 96));
+  // RoundRect right/bottom are exclusive; +1 keeps the pen inside boxRc.
+  RoundRect(hdc, boxRc.left, boxRc.top, boxRc.right + 1, boxRc.bottom + 1, MulDiv(4, dpi, 96),
+            MulDiv(4, dpi, 96));
   if (oldPen) {
     SelectObject(hdc, oldPen);
   }
@@ -797,12 +808,14 @@ void PaintCheckbox(HWND hwnd, HDC hdc, const DialogState& st) {
     HPEN mark = CreatePen(PS_SOLID, (std::max)(2, MulDiv(2, dpi, 96)),
                           enabled ? st.palette.accentText : st.palette.muted);
     HGDIOBJ oldMark = mark ? SelectObject(hdc, mark) : nullptr;
-    const int x0 = boxRc.left + box / 5;
+    // Inset checkmark so a 2px stroke never clips the box edge.
+    const int pad = (std::max)(3, box / 5);
+    const int x0 = boxRc.left + pad;
     const int y0 = boxRc.top + box / 2;
-    const int x1 = boxRc.left + box * 2 / 5;
-    const int y1 = boxRc.bottom - box / 4;
-    const int x2 = boxRc.right - box / 5;
-    const int y2 = boxRc.top + box / 4;
+    const int x1 = boxRc.left + box * 45 / 100;
+    const int y1 = boxRc.bottom - pad;
+    const int x2 = boxRc.right - pad;
+    const int y2 = boxRc.top + pad;
     MoveToEx(hdc, x0, y0, nullptr);
     LineTo(hdc, x1, y1);
     LineTo(hdc, x2, y2);
@@ -815,7 +828,19 @@ void PaintCheckbox(HWND hwnd, HDC hdc, const DialogState& st) {
   }
   if (ShowFocusCue(hwnd)) {
     RECT ring = boxRc;
-    InflateRect(&ring, 2, 2);
+    InflateRect(&ring, 1, 1);
+    if (ring.left < rc.left) {
+      ring.left = rc.left;
+    }
+    if (ring.top < rc.top) {
+      ring.top = rc.top;
+    }
+    if (ring.right > rc.right) {
+      ring.right = rc.right;
+    }
+    if (ring.bottom > rc.bottom) {
+      ring.bottom = rc.bottom;
+    }
     PaintFocusRing(hdc, ring, st.palette.focus);
   }
   wchar_t text[256] = {};
@@ -1063,29 +1088,11 @@ LRESULT CALLBACK EditThemeProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
   return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
-int ComboPaintHeight(HWND hwnd) {
-  RECT rc = {};
-  GetClientRect(hwnd, &rc);
-  const int full = (std::max)(1, static_cast<int>(rc.bottom - rc.top));
-  COMBOBOXINFO info = {};
-  info.cbSize = sizeof(info);
-  if (!GetComboBoxInfo(hwnd, &info)) {
-    return full;
-  }
-  const int band = (std::max)(info.rcItem.bottom, info.rcButton.bottom);
-  if (band <= 0) {
-    return full;
-  }
-  return (std::min)(full, band + 1);
-}
-
 void PaintCombo(HWND hwnd, HDC hdc, const DialogState& st) {
   RECT rc = {};
   GetClientRect(hwnd, &rc);
-  const int band = ComboPaintHeight(hwnd);
-  if (band > 0 && band < rc.bottom - rc.top) {
-    rc.bottom = rc.top + band;
-  }
+  // Full client height — truncating to COMBOBOXINFO.rcItem clipped ClearType
+  // glyph bottoms and left white fringe streaks under the text.
   const bool enabled = IsWindowEnabled(hwnd) != FALSE;
   HBRUSH bg = st.controlBrush ? st.controlBrush : st.windowBrush;
   if (bg) {
@@ -1109,6 +1116,8 @@ void PaintCombo(HWND hwnd, HDC hdc, const DialogState& st) {
   RECT textRc = rc;
   textRc.left += Px(st, 8);
   textRc.right -= Px(st, 22);
+  textRc.top += 1;
+  textRc.bottom -= 1;
   SetBkMode(hdc, TRANSPARENT);
   SetTextColor(hdc, enabled ? st.palette.text : st.palette.muted);
   HFONT font = reinterpret_cast<HFONT>(SendMessageW(hwnd, WM_GETFONT, 0, 0));
@@ -1224,8 +1233,8 @@ LRESULT CALLBACK ComboThemeProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     if (st) {
       EnsureComboListTheme(hwnd, *st);
     }
-    const int band = ComboPaintHeight(hwnd);
-    PaintSession session(hwnd, band);
+    // Full client blit — partial band clipped ClearType (white streaks under text).
+    PaintSession session(hwnd);
     if (st && session.dc()) {
       PaintCombo(hwnd, session.dc(), *st);
     }
@@ -1711,6 +1720,68 @@ void SyncRowDisplayText(DialogState& st) {
   }
 }
 
+void TipSetMaxWidth(DialogState& st) {
+  if (st.tooltip) {
+    SendMessageW(st.tooltip, TTM_SETMAXTIPWIDTH, 0, Px(st, 340));
+  }
+}
+
+void TipBind(HWND tip, HWND tool, const wchar_t* text) {
+  if (!tip || !tool || !text || !text[0]) {
+    return;
+  }
+  HWND parent = GetParent(tool);
+  if (!parent) {
+    parent = tool;
+  }
+  TTTOOLINFOW ti = {};
+  ti.cbSize = sizeof(ti);
+  ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+  ti.hwnd = parent;
+  ti.uId = reinterpret_cast<UINT_PTR>(tool);
+  ti.lpszText = const_cast<wchar_t*>(text);
+  SendMessageW(tip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
+  SendMessageW(tip, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&ti));
+}
+
+void RefreshTooltips(DialogState& st) {
+  if (!st.tooltip) {
+    return;
+  }
+  TipSetMaxWidth(st);
+  for (const NavItem& item : st.nav) {
+    TipBind(st.tooltip, item.button, SettingsUiLoc::GroupHelp(st.lang, item.group));
+  }
+  for (const RowRef& row : st.rows) {
+    const wchar_t* help = SettingsUiLoc::SettingHelp(st.lang, kSettingSchema[row.schemaIndex].key);
+    if (row.label) {
+      TipBind(st.tooltip, row.label, help);
+    }
+    TipBind(st.tooltip, row.control, help);
+    if (row.swatch) {
+      TipBind(st.tooltip, row.swatch, help);
+    }
+  }
+}
+
+void EnsureTooltips(HWND hwnd, DialogState& st) {
+  if (st.tooltip) {
+    RefreshTooltips(st);
+    return;
+  }
+  st.tooltip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
+                               WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP, CW_USEDEFAULT, CW_USEDEFAULT,
+                               CW_USEDEFAULT, CW_USEDEFAULT, hwnd, nullptr, GetModuleHandleW(nullptr),
+                               nullptr);
+  if (!st.tooltip) {
+    return;
+  }
+  SetWindowPos(st.tooltip, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  RefreshTooltips(st);
+}
+
+void RefreshLanguageChrome(HWND hwnd, DialogState& st);
+
 void UpdatePageTitle(DialogState& st) {
   if (!st.pageTitle) {
     return;
@@ -2008,6 +2079,64 @@ void WriteRowValue(const RowRef& row, const std::wstring& value) {
     return;
   }
   SetWindowTextW(row.control, value.c_str());
+}
+
+void RefreshLanguageChrome(HWND hwnd, DialogState& st) {
+  const SettingsUiLoc::Lang lang = SettingsUiLoc::ResolveLang();
+  if (lang == st.lang) {
+    return;
+  }
+  st.lang = lang;
+  SetWindowTextW(hwnd, SettingsUiLoc::WindowTitle(st.lang));
+  if (st.search) {
+    SendMessageW(st.search, EM_SETCUEBANNER, TRUE,
+                 reinterpret_cast<LPARAM>(SettingsUiLoc::FilterCue(st.lang)));
+  }
+  for (NavItem& item : st.nav) {
+    if (item.button) {
+      SetWindowTextW(item.button, SettingsUiLoc::GroupTitle(st.lang, item.group));
+    }
+  }
+  for (CardHead& head : st.headers) {
+    if (head.hwnd) {
+      SetWindowTextW(head.hwnd, SettingsUiLoc::CardTitle(st.lang, head.card));
+    }
+  }
+  for (RowRef& row : st.rows) {
+    const SettingDef& def = kSettingSchema[row.schemaIndex];
+    row.labelText = SettingsUiLoc::SettingLabel(st.lang, def.key);
+    if (def.type == SettingType::Enum && def.enums && def.enumCount > 0 && row.control) {
+      const std::wstring selected = ComboEnumValue(row);
+      SendMessageW(row.control, CB_RESETCONTENT, 0, 0);
+      for (size_t e = 0; e < def.enumCount; ++e) {
+        SendMessageW(row.control, CB_ADDSTRING, 0,
+                     reinterpret_cast<LPARAM>(SettingsUiLoc::EnumLabel(st.lang, def, e)));
+      }
+      SelectEnumValue(row.control, def, selected);
+    }
+    if (row.swatch) {
+      SetWindowTextW(row.swatch, SettingsUiLoc::ColorPickerLabel(st.lang));
+    }
+  }
+  if (st.resetBtn) {
+    SetWindowTextW(st.resetBtn, SettingsUiLoc::ResetDefaults(st.lang));
+  }
+  if (st.cancelBtn) {
+    SetWindowTextW(st.cancelBtn, SettingsUiLoc::Cancel(st.lang));
+  }
+  if (st.applyBtn) {
+    SetWindowTextW(st.applyBtn, SettingsUiLoc::Apply(st.lang));
+  }
+  if (st.okBtn) {
+    SetWindowTextW(st.okBtn, SettingsUiLoc::Ok(st.lang));
+  }
+  if (st.emptyLabel) {
+    SetWindowTextW(st.emptyLabel, SettingsUiLoc::NoMatches(st.lang));
+  }
+  SyncRowDisplayText(st);
+  UpdatePageTitle(st);
+  RefreshTooltips(st);
+  LayoutContent(st);
 }
 
 void CaptureBaseline(DialogState& st) {
@@ -2382,28 +2511,32 @@ RowPlacement MeasureRow(int dpi, SettingType type, bool colorSwatch, int left, i
   }
   const int gap = Dip(dpi, 8);
   const int minControl = Dip(dpi, colorSwatch ? 40 : 48);
-  int labelW = (std::clamp)(width * 42 / 100, Dip(dpi, 120), Dip(dpi, 260));
-  int maxLabel = width - gap - minControl;
-  if (maxLabel < Dip(dpi, 48)) {
-    maxLabel = (std::max)(0, width / 2);
+  const int maxControl = Dip(dpi, colorSwatch ? 200 : kMaxControlW);
+  // Prefer room for long labels; cap control width so combos/sliders don't stretch.
+  int controlW = (std::min)(maxControl, (std::max)(minControl, width / 2));
+  int labelW = width - gap - controlW;
+  if (labelW > Dip(dpi, kMaxLabelW)) {
+    labelW = Dip(dpi, kMaxLabelW);
+    controlW = (std::min)(maxControl, (std::max)(minControl, width - gap - labelW));
+    labelW = width - gap - controlW;
   }
-  if (labelW > maxLabel) {
-    labelW = maxLabel;
+  if (labelW < Dip(dpi, 72)) {
+    labelW = (std::min)(Dip(dpi, 72), (std::max)(0, width - gap - minControl));
+    controlW = (std::max)(minControl, width - gap - labelW);
   }
   if (labelW < 0) {
     labelW = 0;
   }
-  const int labelGap = labelW > 0 ? gap : 0;
-  int controlW = width - labelW - labelGap;
   if (controlW < 1) {
     labelW = (std::max)(0, width / 2);
     controlW = (std::max)(1, width - labelW - (labelW > 0 ? gap : 0));
   }
-  const int controlX = left + labelW + (labelW > 0 ? gap : 0);
+  const int labelGap = labelW > 0 ? gap : 0;
+  const int controlX = left + labelW + labelGap;
   if (labelW > 0) {
-    const int labelY = top + Dip(dpi, 3);
+    const int labelPad = Dip(dpi, 2);
     out.hasLabel = true;
-    out.label = {left, labelY, left + labelW, labelY + Dip(dpi, 18)};
+    out.label = {left, top + labelPad, left + labelW, top + (std::min)(controlH, out.rowAdvance) - labelPad};
     ClampBottom(out.label, bottomLimit);
   }
   if (colorSwatch) {
@@ -3225,6 +3358,7 @@ void BuildControls(HWND hwnd, DialogState& st) {
   UpdateEnabled(st);
   RefreshTheme(hwnd, st);
   LayoutShell(hwnd, st, true);
+  EnsureTooltips(hwnd, st);
   CaptureBaseline(st);
   st.ready = true;
 }
@@ -3529,6 +3663,7 @@ INT_PTR CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
       st->dpi = 96;
     }
     RebuildFonts(*st);
+    TipSetMaxWidth(*st);
     const RECT* suggested = reinterpret_cast<const RECT*>(lParam);
     if (suggested) {
       SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, suggested->right - suggested->left,
@@ -3596,9 +3731,10 @@ INT_PTR CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
       if (!st) {
         return TRUE;
       }
-        if (SaveFromControls(hwnd, *st)) {
+      if (SaveFromControls(hwnd, *st)) {
         CaptureBaseline(*st);
         ClearBanner(hwnd, *st);
+        RefreshLanguageChrome(hwnd, *st);
       }
       return TRUE;
     }
@@ -3624,6 +3760,10 @@ INT_PTR CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     if (DialogState* st = State(hwnd)) {
       RemoveSubclasses(*st);
       FreeBrushes(*st);
+      if (st->tooltip) {
+        DestroyWindow(st->tooltip);
+        st->tooltip = nullptr;
+      }
       if (st->uiFont) {
         DeleteObject(st->uiFont);
       }
@@ -3901,7 +4041,36 @@ bool SettingsDialogSelfTestImpl() {
         ReportSettingsSelfTest(detail);
         failed = true;
       }
+      const wchar_t* help = SettingsUiLoc::SettingHelp(lang, def.key);
+      if (!help || !help[0] || wcscmp(help, L"No description yet.") == 0) {
+        wchar_t detail[192] = {};
+        swprintf_s(detail, L"missing help %s", def.key);
+        ReportSettingsSelfTest(detail);
+        failed = true;
+      }
     }
+  }
+  for (SettingGroup group : kNavOrder) {
+    for (SettingsUiLoc::Lang lang : langs) {
+      const wchar_t* help = SettingsUiLoc::GroupHelp(lang, group);
+      if (!help || !help[0]) {
+        wchar_t detail[96] = {};
+        swprintf_s(detail, L"missing group help %d", static_cast<int>(group));
+        ReportSettingsSelfTest(detail);
+        failed = true;
+      }
+    }
+  }
+  check(wcscmp(SettingsUiLoc::SettingLabel(SettingsUiLoc::Lang::Uk, L"Behavior.AutoHideIdleSeconds"),
+               L"Автоприховування через") == 0,
+        L"autohide label uk");
+  check(wcscmp(SettingsUiLoc::SettingLabel(SettingsUiLoc::Lang::En, L"Behavior.UnhideOnHover"),
+               L"Show after auto-hide") == 0,
+        L"unhide label en");
+  {
+    const wchar_t* expand = SettingsUiLoc::SettingHelp(SettingsUiLoc::Lang::En, L"Behavior.ExpandMode");
+    const wchar_t* unhide = SettingsUiLoc::SettingHelp(SettingsUiLoc::Lang::En, L"Behavior.UnhideOnHover");
+    check(expand && unhide && wcscmp(expand, unhide) != 0, L"expand vs unhide help differ");
   }
   check(wcscmp(SettingsUiLoc::SettingLabel(SettingsUiLoc::Lang::En, L"Modules.Notifications"),
                L"Windows notifications") == 0,

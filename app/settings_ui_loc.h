@@ -231,15 +231,14 @@ inline const wchar_t* SettingLabel(Lang lang, const wchar_t* key) {
     return Pick(lang, L"Always on top", L"Поверх усіх вікон", L"Поверх всех окон");
   }
   if (wcscmp(key, L"Behavior.AutoHideIdleSeconds") == 0) {
-    return Pick(lang, L"Auto-hide after idle (seconds; 0 = never, -1 = hover/events)",
-                L"Автоприховування (секунди; 0 = ніколи, -1 = наведення/події)",
-                L"Автоскрытие (секунды; 0 = никогда, -1 = наведение/события)");
+    return Pick(lang, L"Auto-hide after", L"Автоприховування через", L"Автоскрытие через");
   }
   if (wcscmp(key, L"Behavior.ExpandMode") == 0) {
     return Pick(lang, L"Open on", L"Розкриття", L"Раскрытие");
   }
   if (wcscmp(key, L"Behavior.UnhideOnHover") == 0) {
-    return Pick(lang, L"Unhide on hover", L"Показати при наведенні", L"Показать при наведении");
+    return Pick(lang, L"Show after auto-hide", L"Показати після автоприховування",
+                L"Показать после автоскрытия");
   }
   if (wcscmp(key, L"Behavior.AllowDragMove") == 0) {
     return Pick(lang, L"Allow drag move", L"Перетягування мишкою", L"Перетаскивание мышью");
@@ -968,5 +967,7 @@ inline const wchar_t* ColorPickerLabel(Lang lang) {
 inline const wchar_t* NoMatches(Lang lang) {
   return Pick(lang, L"No settings found", L"Нічого не знайдено", L"Ничего не найдено");
 }
+
+#include "settings_ui_help.inc.h"
 
 }  // namespace SettingsUiLoc
