@@ -968,6 +968,8 @@ inline const wchar_t* NoMatches(Lang lang) {
   return Pick(lang, L"No settings found", L"Нічого не знайдено", L"Ничего не найдено");
 }
 
+#define SETTINGS_UI_HELP_FRAGMENT 1
 #include "settings_ui_help.inc.h"
+#undef SETTINGS_UI_HELP_FRAGMENT
 
 }  // namespace SettingsUiLoc

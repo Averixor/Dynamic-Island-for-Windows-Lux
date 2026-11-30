@@ -81,7 +81,7 @@ The expanded player’s Like and Dislike buttons follow the active SMTC source. 
 - **Мінімальна ОС:** Win10 **1809+** (SMTC + WCA); Win11 для acrylic backdrop.
 - **Runtime:** Release links `/MT` — no Visual C++ redistributable required for portable or installed builds.
 
-## Acceptance перед тегом (версія = `project(VERSION)` у `CMakeLists.txt`, зараз **1.2.3**)
+## Acceptance перед тегом (версія = `project(VERSION)` у `CMakeLists.txt`, зараз **1.2.4**)
 
 ### Автоматичні (`app\build.bat`)
 
@@ -120,9 +120,9 @@ scripts\release.bat
 1. `app\build.bat` — Release + smoke (exit ≠ 0 → стоп)
 2. Cold-start чекліст вище (corrupt JSON обовʼязково)
 3. `scripts\make-release-assets.bat` — копіює **той самий** `.exe`, SHA256, VERSIONINFO≠`@PROJECT_VERSION@` (exit ≠ 0 → стоп)
-4. `git tag -a v1.2.3 -m "Dynamic Island Lux v1.2.3"` на **поточний** `HEAD` після зеленого build (версію беріть з `CMakeLists.txt` / `_version.cmd`)
+4. `git tag -a v1.2.4 -m "Dynamic Island Lux v1.2.4"` на **поточний** `HEAD` після зеленого build (версію беріть з `CMakeLists.txt` / `_version.cmd`)
 
-Assets: `dist\v1.2.3\` (папка = `scripts\_version.cmd`).
+Assets: `dist\v1.2.4\` (папка = `scripts\_version.cmd`).
 
 ## Архітектурні інваріанти
 

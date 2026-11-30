@@ -15,6 +15,9 @@ CompileFlags:
     - -D_CRT_SECURE_NO_WARNINGS
     - -D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
     - -D__cpp_lib_coroutine=201902L
+    # MSVC STL uses _NODISCARD; clangd header TUs often miss vcruntime's define.
+    - -D_HAS_NODISCARD=1
+    - '-D_NODISCARD=[[nodiscard]]'
     - -Iapp
     - -I.clangd-support
   Compiler: clang++
@@ -25,6 +28,33 @@ Diagnostics:
     - "-Wunused-*"
     # Stale/fallback parses of .h as C can emit this before -x is applied.
     - drv_argument_not_allowed_with
+
+---
+# yaml-language-server: $schema=./.vscode/clangd.schema.json
+# Generated include fragments (.inc.h). Parsed via parent when opened alone;
+# suppress residual noise if the preamble path still flakes.
+If:
+  PathMatch: .*\.inc\.h$
+CompileFlags:
+  CompilationDatabase: None
+  Compiler: clang++
+  Add:
+    - -xc++-header
+    - --target=x86_64-pc-windows-msvc
+    - -std=c++20
+    - -fms-compatibility
+    - -fms-extensions
+    - -DUNICODE
+    - -D_UNICODE
+    - -DNOMINMAX
+    - -DWIN32_LEAN_AND_MEAN
+    - -D_CRT_SECURE_NO_WARNINGS
+    - -D_HAS_NODISCARD=1
+    - '-D_NODISCARD=[[nodiscard]]'
+    - -Iapp
+    - -I.clangd-support
+Diagnostics:
+  Suppress: "*"
 
 ---
 # yaml-language-server: $schema=./.vscode/clangd.schema.json
@@ -48,6 +78,8 @@ CompileFlags:
     - -D_CRT_SECURE_NO_WARNINGS
     - -D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
     - -D__cpp_lib_coroutine=201902L
+    - -D_HAS_NODISCARD=1
+    - '-D_NODISCARD=[[nodiscard]]'
     - -Iapp
     - -I.clangd-support
 
@@ -65,4 +97,6 @@ CompileFlags:
     - -std=c++20
     - -fms-compatibility
     - -fms-extensions
+    - -D_HAS_NODISCARD=1
+    - '-D_NODISCARD=[[nodiscard]]'
     - -I.clangd-support

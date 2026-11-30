@@ -1,18 +1,18 @@
-# Dynamic Island for Windows Lux — v1.2.3
+# Dynamic Island for Windows Lux — v1.2.4
 
 Windows application release.
 
-- **Tag:** `v1.2.3`
-- **Date:** 2026-11-29
+- **Tag:** `v1.2.4`
+- **Date:** 2026-11-30
 
 The git tag is the source of truth for the release commit. Avoid committing changes to these notes after tagging — the tag will point to an older commit than the notes file.
 
-## Highlights since v1.2.2
+## Highlights since v1.2.3
 
-- **Review hardening** — safer `_vsnwprintf_s` usage; scaffold D2D paint without GDI BeginPaint/EndPaint (`ValidateRect` after paint); one-shot `D2DERR_RECREATE_TARGET` retry
-- **Settings UI polish** — Clock/Date format enum localization; CardTitle exhaustive for `/W4`; themed combo chrome; named DWM window-attribute constants
-- **Smoke resilience** — one mutex retry for `--smoke-test` / `--test-json`; `build.bat` also closes GitHub-renamed `Dynamic.Island.Lux.exe` downloads (spaces → dots on GitHub asset names) that share the same session mutex — intentional, not a rename of our shipping binaries
-- **Release naming** — inherited from **v1.2.2** packaging (not new in 1.2.3): installer `DynamicIslandLux-x.y.z.exe`, portable `DynamicIslandLux-Portable-x.y.z.exe`
+- **Settings hover tooltips** — every sidebar group and setting row shows a short en/uk/ru tip explaining what it does
+- **Behavior clarity** — Auto-hide label shortened; “Show after auto-hide” renamed and disabled when auto-hide is off (not the same as Expand mode)
+- **Island text stability** — freeze marquee / side-notice layout height so toast geometry no longer jitters while visible
+- **Settings help table** — generated sorted help entries with binary-search lookup (clangd-friendly, no STL in the loc header)
 
 ## Origin
 
@@ -49,8 +49,8 @@ Dual-monitor soak and live dual-install update from 1.2.0 are **not** covered by
 
 All of the following are produced by `scripts\release.bat` / `scripts\make-release-assets.bat` and attached to the GitHub Release:
 
-- `DynamicIslandLux-1.2.3.exe` — installer (Inno, per-user, no admin; same AppId / `UsePreviousAppDir=yes` for in-place update)
-- `DynamicIslandLux-Portable-1.2.3.exe` — portable Release x64 (`/MT`), run without installing; no VC++ redist
+- `DynamicIslandLux-1.2.4.exe` — installer (Inno, per-user, no admin; same AppId / `UsePreviousAppDir=yes` for in-place update)
+- `DynamicIslandLux-Portable-1.2.4.exe` — portable Release x64 (`/MT`), run without installing; no VC++ redist
 - `LICENSE` — MIT
 - `NOTICE` — short copyright notice
 - `INSTALL.txt`
@@ -68,4 +68,4 @@ app\build.bat
 scripts\make-release-assets.bat
 ```
 
-Verify Properties → Details on the exe: **File version** / **Product version** string `1.2.3` (binary VERSIONINFO is `1.2.3.0`), **CompanyName** `Dynamic Island Lux`, **ProductName** `Dynamic Island for Windows Lux` (from `app/version.rc.in`).
+Verify Properties → Details on the exe: **File version** / **Product version** string `1.2.4` (binary VERSIONINFO is `1.2.4.0`), **CompanyName** `Dynamic Island Lux`, **ProductName** `Dynamic Island for Windows Lux` (from `app/version.rc.in`).
