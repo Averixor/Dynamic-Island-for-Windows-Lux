@@ -1,18 +1,12 @@
-# Dynamic Island for Windows Lux — v1.2.4
+# Dynamic Island for Windows Lux — v1.2.5
 
-Windows application release.
+- **Date:** 2026-12-14
 
-- **Tag:** `v1.2.4`
-- **Date:** 2026-11-30
+## Highlights since v1.2.4
 
-The git tag is the source of truth for the release commit. Avoid committing changes to these notes after tagging — the tag will point to an older commit than the notes file.
-
-## Highlights since v1.2.3
-
-- **Settings hover tooltips** — every sidebar group and setting row shows a short en/uk/ru tip explaining what it does
-- **Behavior clarity** — Auto-hide label shortened; “Show after auto-hide” renamed and disabled when auto-hide is off (not the same as Expand mode)
-- **Island text stability** — freeze marquee / side-notice layout height so toast geometry no longer jitters while visible
-- **Settings help table** — generated sorted help entries with binary-search lookup (clangd-friendly, no STL in the loc header)
+- Updated settings cards, navigation, live search and theme color controls.
+- Adjusted idle visibility settings and expanded island positioning.
+- Added automatic patch numbering for local release builds.
 
 ## Origin
 
@@ -49,8 +43,8 @@ Dual-monitor soak and live dual-install update from 1.2.0 are **not** covered by
 
 All of the following are produced by `scripts\release.bat` / `scripts\make-release-assets.bat` and attached to the GitHub Release:
 
-- `DynamicIslandLux-1.2.4.exe` — installer (Inno, per-user, no admin; same AppId / `UsePreviousAppDir=yes` for in-place update)
-- `DynamicIslandLux-Portable-1.2.4.exe` — portable Release x64 (`/MT`), run without installing; no VC++ redist
+- `DynamicIslandLux-<version>.exe` — installer (Inno, per-user, no admin; same AppId / `UsePreviousAppDir=yes` for in-place update)
+- `DynamicIslandLux-Portable-<version>.exe` — portable Release x64 (`/MT`), run without installing; no VC++ redist
 - `LICENSE` — MIT
 - `NOTICE` — short copyright notice
 - `INSTALL.txt`
@@ -68,4 +62,4 @@ app\build.bat
 scripts\make-release-assets.bat
 ```
 
-Verify Properties → Details on the exe: **File version** / **Product version** string `1.2.4` (binary VERSIONINFO is `1.2.4.0`), **CompanyName** `Dynamic Island Lux`, **ProductName** `Dynamic Island for Windows Lux` (from `app/version.rc.in`).
+In Properties → Details, check that File version and Product version match the version in the heading. The numeric Windows version adds a trailing zero.

@@ -4,7 +4,7 @@
 
 Living pill overlay for Windows 10 / 11, inspired by the iPhone Dynamic Island. A Win32 application with its own settings, tray icon, and autostart.
 
-**Current release:** v1.2.4 (matches `project(… VERSION …)` in [`app/CMakeLists.txt`](app/CMakeLists.txt) and tag `v1.2.4`)  
+**Published release:** v1.2.4. Local builds may have a newer version.
 **License:** [MIT](LICENSE)  
 **Issues:** [github.com/Averixor/Dynamic-Island-for-Windows-Lux/issues](https://github.com/Averixor/Dynamic-Island-for-Windows-Lux/issues)
 
@@ -120,7 +120,9 @@ Output: `build\Release\Dynamic Island Lux.exe`
 
 Version for packaging/installer is parsed from `app\CMakeLists.txt` via `scripts\_version.cmd` (keep that `project(… VERSION …)` in sync with tags).
 
-Release packaging:
+Create the next local release with `scripts\build-release.bat`. It increments the patch number, runs the tests and packages both executables. The previous output stays in `dist`.
+
+To validate and package the committed version for tagging, run the following command. It keeps the existing version.
 
 ```bat
 scripts\release.bat

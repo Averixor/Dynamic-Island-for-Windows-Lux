@@ -29,7 +29,11 @@ struct SettingsDialogPalette {
   COLORREF controlBg = RGB(32, 32, 36);
   COLORREF text = RGB(255, 255, 255);
   COLORREF muted = RGB(155, 155, 165);
-  COLORREF headerText = RGB(76, 201, 240);
+  COLORREF headerText = RGB(255, 255, 255);
+  COLORREF navText = RGB(76, 201, 240);
+  COLORREF label = RGB(218, 220, 226);
+  COLORREF value = RGB(255, 255, 255);
+  bool highContrast = false;
   COLORREF border = RGB(30, 30, 34);
   COLORREF divider = RGB(40, 40, 46);
   COLORREF accent = RGB(76, 201, 240);

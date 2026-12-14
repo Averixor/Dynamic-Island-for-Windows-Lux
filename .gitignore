@@ -55,3 +55,4 @@ runtime.json
 
 # Release packaging output
 /dist/
+/build_release.log

@@ -13,8 +13,11 @@ set OUT=dist\v%VER%\%INSTALLER%
 if not exist "%EXE%" (
   echo Release exe missing - building first...
   call app\build.bat
-  if errorlevel 1 exit /b %ERRORLEVEL%
+  if errorlevel 1 exit /b 1
 )
+
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0_check-version.ps1" -Path "%EXE%" -Expected "%VER%"
+if errorlevel 1 exit /b 1
 
 if not exist "%ISS%" (
   echo Missing %ISS%

@@ -45,6 +45,9 @@ struct SettingDef {
   size_t enumCount;
 };
 
+// Installed families follow the default item at dialog creation.
+inline constexpr SettingEnumOption kFontFamilyEnums[] = {{L"", L"System default"}};
+
 inline constexpr SettingEnumOption kBackdropMaterialEnums[] = {
     {L"none", L"None"},
     {L"blur", L"Blur"},
@@ -75,6 +78,11 @@ inline constexpr SettingEnumOption kBlacklistModeEnums[] = {
     {L"foreground", L"Foreground"},
     {L"running", L"Running"},
 };
+
+inline constexpr int kMaxAutoHideSeconds = 60;
+inline constexpr int ClampAutoHideSeconds(int seconds) {
+  return seconds < 0 ? -1 : seconds > kMaxAutoHideSeconds ? kMaxAutoHideSeconds : seconds;
+}
 
 inline constexpr SettingEnumOption kExpandModeEnums[] = {
     {L"hover", L"Hover"},
@@ -238,8 +246,8 @@ inline constexpr SettingDef kSettingSchema[] = {
     {L"Appearance.BorderMergedMode", SettingType::Bool, SettingGroup::Appearance, L"0", 0, 1,
      nullptr, 0},
     {L"Behavior.AlwaysOnTop", SettingType::Bool, SettingGroup::Behavior, L"1", 0, 1, nullptr, 0},
-    {L"Behavior.AutoHideIdleSeconds", SettingType::Int, SettingGroup::Behavior, L"0", -1, 3600,
-     nullptr, 0},
+    {L"Behavior.AutoHideIdleSeconds", SettingType::Int, SettingGroup::Behavior, L"0", -1,
+     kMaxAutoHideSeconds, nullptr, 0},
     {L"Behavior.ExpandMode", SettingType::Enum, SettingGroup::Behavior, L"both", 0, 0,
      kExpandModeEnums, sizeof(kExpandModeEnums) / sizeof(kExpandModeEnums[0])},
     {L"Behavior.UnhideOnHover", SettingType::Bool, SettingGroup::Behavior, L"1", 0, 1, nullptr, 0},
@@ -289,7 +297,7 @@ inline constexpr SettingDef kSettingSchema[] = {
      nullptr, 0},
     {L"Themes.TextSecondaryColor", SettingType::String, SettingGroup::Themes, L"#9B9BA5", 0, 0,
      nullptr, 0},
-    {L"Themes.FontFamily", SettingType::String, SettingGroup::Themes, L"", 0, 0, nullptr, 0},
+    {L"Themes.FontFamily", SettingType::Enum, SettingGroup::Themes, L"", 0, 0, kFontFamilyEnums, 1},
     {L"Themes.CalendarAccent", SettingType::Enum, SettingGroup::Themes, L"accent", 0, 0,
      kCalendarAccentEnums, sizeof(kCalendarAccentEnums) / sizeof(kCalendarAccentEnums[0])},
     {L"Indicators.PrivacyDots", SettingType::Bool, SettingGroup::Indicators, L"1", 0, 1, nullptr, 0},
@@ -350,7 +358,6 @@ inline constexpr SettingDef kSettingSchema[] = {
     {L"Modules.DateFormat", SettingType::Enum, SettingGroup::Modules, L"digits-md", 0, 0,
      kDateFormatEnums, sizeof(kDateFormatEnums) / sizeof(kDateFormatEnums[0])},
     {L"Modules.ShowSeconds", SettingType::Bool, SettingGroup::Modules, L"0", 0, 1, nullptr, 0},
-    {L"Modules.DateFirst", SettingType::Bool, SettingGroup::Modules, L"0", 0, 1, nullptr, 0},
     {L"Modules.FirstDayOfWeek", SettingType::Enum, SettingGroup::Modules, L"system", 0, 0,
      kFirstDayOfWeekEnums, sizeof(kFirstDayOfWeekEnums) / sizeof(kFirstDayOfWeekEnums[0])},
     {L"Modules.QuickLookup", SettingType::Bool, SettingGroup::Modules, L"1", 0, 1, nullptr, 0},

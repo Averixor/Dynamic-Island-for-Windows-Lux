@@ -13,6 +13,7 @@
 #include "media_like_bridge.h"
 #include "settings_ui_loc.h"
 #include "island_zones.h"
+#include "idle_visibility.h"
 
 #include <shellapi.h>
 #include <sddl.h>
@@ -535,6 +536,28 @@ void CleanupProcessHandles(AppState& app) {
 }
 }  // namespace
 
+static bool IdleVisibilitySelfTest() {
+  IdleVisibility idle{0.0};
+  if (idle.Update(3600.0, 0, false, 0.0) || !idle.Update(3600.0, -1, false, 0.0) ||
+      idle.Update(3601.0, -1, false, 3606.0) || !idle.Update(3606.0, -1, false, 3606.0) ||
+      idle.Update(3607.0, -1, true, 0.0) || !idle.Update(3608.0, -1, false, 0.0)) {
+    return false;
+  }
+  for (int delay = 1; delay <= kMaxAutoHideSeconds; ++delay) {
+    // Simulate a hotkey reveal and a subsequent hover or notification.
+    IdleVisibility timed{100.0};
+    const double end = 100.0 + delay;
+    if (timed.Update(end - 0.01, delay, false, end) || !timed.Update(end, delay, false, end) ||
+        timed.Update(200.0, delay, true, end) || timed.Update(205.0, delay, false, end) ||
+        timed.NextHide(delay, end) != 205.0 + delay ||
+        timed.Update(204.99 + delay, delay, false, end) ||
+        !timed.Update(205.0 + delay, delay, false, end)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
   InitInstanceObjectNames();
   // Prefer System32 for later LoadLibrary calls. The exe is per-user; do not search the cwd.
@@ -593,9 +616,14 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
     return static_cast<int>(LuxExitCode::Ok);
   }
 
+  // Ephemeral checks serialize with each other, independently of the user's island.
+  if (options.smokeTest || options.testJson) {
+    g_mutexName += L"-tests";
+    g_readyEventName += L"-tests";
+  }
   if (!AcquireSingleInstance(g_app)) {
     if (options.smokeTest || options.testJson) {
-      // CI/dev sessions may briefly hold the mutex (old download, previous smoke). Retry once.
+      // A previous check may still be shutting down.
       LUX_LOGW(L"smoke/test-json: mutex busy — waiting 2s and retrying once");
       Sleep(2000);
       if (!AcquireSingleInstance(g_app)) {
@@ -700,10 +728,14 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
     if (!zoneOk) {
       LUX_LOGE(L"island zone self-test failed: %s", zoneFailure ? zoneFailure : L"unknown");
     }
+    const bool idleOk = IdleVisibilitySelfTest();
+    if (!idleOk) {
+      LUX_LOGE(L"idle visibility self-test failed");
+    }
     SettingsStoreShutdown();
     CleanupProcessHandles(g_app);
     LuxLogShutdown();
-    return (jsonOk && zoneOk) ? static_cast<int>(LuxExitCode::Ok)
+    return (jsonOk && zoneOk && idleOk) ? static_cast<int>(LuxExitCode::Ok)
                               : static_cast<int>(LuxExitCode::JsonTestFailure);
   }
 
@@ -713,13 +745,13 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
   hostWc.cbSize = sizeof(hostWc);
   hostWc.lpfnWndProc = HostWndProc;
   hostWc.hInstance = instance;
-  hostWc.lpszClassName = kHostClassName;
+  hostWc.lpszClassName = options.smokeTest ? L"DynamicIslandLux.SmokeHost" : kHostClassName;
   RegisterClassExW(&hostWc);
 
   // Hidden top-level (not HWND_MESSAGE): receives TaskbarCreated broadcasts for tray
   // recreate after Explorer restart, and is findable via FindWindowW / FindWindowExW.
   g_app.hostHwnd = CreateWindowExW(
-      WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kHostClassName, L"DynamicIslandLuxHost", WS_POPUP, 0, 0,
+      WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, hostWc.lpszClassName, L"DynamicIslandLuxHost", WS_POPUP, 0, 0,
       0, 0, nullptr, nullptr, instance, nullptr);
   if (!g_app.hostHwnd) {
     LUX_LOGE(L"Host window failed");

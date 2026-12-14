@@ -8,12 +8,12 @@
     "streetsidesoftware.code-spell-checker-ukrainian",
     "streetsidesoftware.code-spell-checker-russian",
     "davidanson.vscode-markdownlint",
-    "idleberg.innosetup",
     "github.vscode-github-actions",
     "github.vscode-pull-request-github",
     "redhat.vscode-yaml",
     "ms-vscode.powershell",
-    "timonwong.shellcheck"
+    "timonwong.shellcheck",
+    "idleberg.innosetup"
   ],
   "unwantedRecommendations": [
     "ms-vscode.cpptools",

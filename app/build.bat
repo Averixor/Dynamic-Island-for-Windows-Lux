@@ -2,6 +2,8 @@
 setlocal EnableExtensions
 cd /d "%~dp0\.."
 
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if not exist "%VSWHERE%" set "VSWHERE=%ProgramFiles%\Microsoft Visual Studio\Installer\vswhere.exe"
 set "CMAKE="
 where cmake >nul 2>&1
 if not errorlevel 1 (
@@ -14,15 +16,20 @@ if not defined CMAKE (
   if exist "%ProgramFiles%\CMake\bin\cmake.exe" set "CMAKE=%ProgramFiles%\CMake\bin\cmake.exe"
 )
 if not defined CMAKE (
-  set "PF86=%ProgramFiles(x86)%"
-  if exist "%PF86%\CMake\bin\cmake.exe" set "CMAKE=%PF86%\CMake\bin\cmake.exe"
+  if exist "%ProgramFiles(x86)%\CMake\bin\cmake.exe" set "CMAKE=%ProgramFiles(x86)%\CMake\bin\cmake.exe"
 )
 if not defined CMAKE (
   if exist "%LocalAppData%\Programs\CMake\bin\cmake.exe" set "CMAKE=%LocalAppData%\Programs\CMake\bin\cmake.exe"
 )
+rem Visual Studio can supply CMake without a standalone installation or PATH entry.
+if not defined CMAKE if exist "%VSWHERE%" (
+  for /f "usebackq delims=" %%I in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe`) do (
+    if not defined CMAKE set "CMAKE=%%I"
+  )
+)
 if not defined CMAKE (
   echo CMake not found. Install CMake and/or add it to PATH.
-  echo Tried: PATH, ProgramFiles\CMake\bin, ProgramFiles^(x86^)\CMake\bin, LocalAppData\Programs\CMake\bin
+  echo Tried: PATH, Visual Studio, ProgramFiles\CMake\bin, ProgramFiles^(x86^)\CMake\bin, LocalAppData\Programs\CMake\bin
   exit /b 1
 )
 echo Using CMake: %CMAKE%
@@ -41,8 +48,6 @@ if not defined HAS_WINDOWS_SDK (
 )
 
 set "HAS_MSVC_CRT="
-set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
-if not exist "%VSWHERE%" set "VSWHERE=%ProgramFiles%\Microsoft Visual Studio\Installer\vswhere.exe"
 if exist "%VSWHERE%" (
   for /f "usebackq delims=" %%I in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do (
     for /d %%T in ("%%I\VC\Tools\MSVC\*") do (
@@ -71,32 +76,8 @@ if not defined HAS_MSVC_CRT (
   exit /b 1
 )
 
-rem Ask a running copy to quit (WM_CLOSE on the host window) before taskkill.
-powershell -NoProfile -Command "Add-Type -MemberDefinition '[DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string w); [DllImport(\"user32.dll\")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);' -Name LuxClose -Namespace DynIsland -ErrorAction SilentlyContinue; $h = [DynIsland.LuxClose]::FindWindow('DynamicIslandLux.Host', $null); if ($h -ne [IntPtr]::Zero) { [DynIsland.LuxClose]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }"
-ping -n 3 127.0.0.1 >nul
-rem Also kill GitHub-renamed downloads (spaces → dots) that share the same session mutex.
-tasklist /FI "IMAGENAME eq Dynamic Island Lux.exe" | find /I "Dynamic Island Lux.exe" >nul
-if not errorlevel 1 (
-  taskkill /IM "Dynamic Island Lux.exe" >nul 2>&1
-  ping -n 2 127.0.0.1 >nul
-)
-tasklist /FI "IMAGENAME eq Dynamic.Island.Lux.exe" | find /I "Dynamic.Island.Lux.exe" >nul
-if not errorlevel 1 (
-  taskkill /IM "Dynamic.Island.Lux.exe" >nul 2>&1
-  ping -n 2 127.0.0.1 >nul
-)
-tasklist /FI "IMAGENAME eq Dynamic Island Lux.exe" | find /I "Dynamic Island Lux.exe" >nul
-if not errorlevel 1 (
-  echo WARNING: Dynamic Island Lux.exe did not exit; forcing taskkill /F
-  taskkill /F /IM "Dynamic Island Lux.exe" >nul 2>&1
-)
-tasklist /FI "IMAGENAME eq Dynamic.Island.Lux.exe" | find /I "Dynamic.Island.Lux.exe" >nul
-if not errorlevel 1 (
-  echo WARNING: Dynamic.Island.Lux.exe did not exit; forcing taskkill /F
-  taskkill /F /IM "Dynamic.Island.Lux.exe" >nul 2>&1
-)
-rem ping instead of timeout: timeout prints "Input redirection is not supported" under redirected stdin.
-ping -n 2 127.0.0.1 >nul
+rem Tests have a dedicated mutex. Leave the user's installed copy running.
+rem Only a running build\Release binary can prevent the linker from replacing it.
 
 rem Match the generator to the newest VS with the C++ toolset.
 rem 17 = Visual Studio 2022, 18 = Visual Studio 2026 (needs CMake 4.2+).

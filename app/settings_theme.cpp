@@ -360,7 +360,10 @@ SettingsDialogPalette BuildSettingsDialogPalette(const SettingsThemeSource& sour
     palette.controlBg = GetSysColor(COLOR_WINDOW);
     palette.text = GetSysColor(COLOR_WINDOWTEXT);
     palette.muted = GetSysColor(COLOR_GRAYTEXT);
-    palette.headerText = GetSysColor(COLOR_HIGHLIGHT);
+    palette.highContrast = true;
+    palette.headerText = palette.label = GetSysColor(COLOR_BTNTEXT);
+    palette.value = palette.text;
+    palette.navText = GetSysColor(COLOR_HIGHLIGHTTEXT);
     palette.border = GetSysColor(COLOR_WINDOWFRAME);
     palette.divider = GetSysColor(COLOR_WINDOWFRAME);
     palette.accent = GetSysColor(COLOR_HIGHLIGHT);
@@ -382,11 +385,14 @@ SettingsDialogPalette BuildSettingsDialogPalette(const SettingsThemeSource& sour
 
   const bool customPreset = EqualsNoCase(source.preset, L"custom");
   const PresetColors& preset = PresetById(customPreset ? L"obsidian" : source.preset);
-  COLORREF bg = ResolveRole(source.pillBg, preset.bg, customPreset, {RGB(0x08, 0x08, 0x0A), RGB(0x0D, 0x0D, 0x0F)});
-  COLORREF text =
-      ResolveRole(source.textPrimary, preset.fg, customPreset, {RGB(0xFF, 0xFF, 0xFF), RGB(0xF7, 0xF7, 0xF7)});
-  COLORREF muted = ResolveRole(source.textSecondary, preset.secondary, customPreset,
-                               {RGB(0x9B, 0x9B, 0xA5), RGB(0xB0, 0xB0, 0xB8), RGB(0x88, 0x88, 0x88)});
+  COLORREF bg = preset.bg;
+  COLORREF text = preset.fg;
+  COLORREF muted = preset.secondary;
+  if (customPreset) {
+    ParseHex(source.pillBg, &bg);
+    ParseHex(source.textPrimary, &text);
+    ParseHex(source.textSecondary, &muted);
+  }
   COLORREF border =
       ResolveRole(source.borderHex, preset.border, customPreset, {RGB(0x1E, 0x1E, 0x22), RGB(0x33, 0x33, 0x38)});
 
@@ -405,15 +411,18 @@ SettingsDialogPalette BuildSettingsDialogPalette(const SettingsThemeSource& sour
   palette.pillText = text;
   palette.pillMuted = muted;
   palette.pillBorder = border;
-  palette.windowBg = bg;
-  palette.elevated = palette.dark ? Mix(bg, RGB(255, 255, 255), 0.07) : Mix(bg, RGB(255, 255, 255), 0.55);
-  palette.controlBg = palette.dark ? Mix(bg, RGB(255, 255, 255), 0.13) : RGB(255, 255, 255);
-  palette.navBg = palette.dark ? Mix(bg, RGB(0, 0, 0), 0.28) : Mix(bg, RGB(255, 255, 255), 0.35);
-  palette.text = EnsureContrast(text, palette.elevated, 4.6);
-  palette.text = EnsureContrast(palette.text, palette.windowBg, 4.6);
-  palette.muted = EnsureContrast(muted, palette.elevated, 3.4);
+  const COLORREF white = RGB(255, 255, 255);
+  const COLORREF black = RGB(0, 0, 0);
+  palette.windowBg = Mix(bg, black, palette.dark ? 0.18 : 0.055);
+  palette.navBg = Mix(bg, palette.dark ? white : black, palette.dark ? 0.038 : 0.02);
+  palette.elevated = Mix(bg, white, palette.dark ? 0.105 : 0.85);
+  palette.controlBg = palette.dark ? Mix(bg, white, 0.185) : Mix(bg, black, 0.045);
+  palette.text = EnsureContrast(EnsureContrast(text, palette.elevated, 4.6), palette.windowBg, 4.6);
+  palette.value = EnsureContrast(palette.dark ? white : text, palette.controlBg, 4.6);
+  palette.label = EnsureContrast(Mix(palette.text, muted, 0.32), palette.elevated, 4.6);
+  palette.muted = EnsureContrast(muted, palette.elevated, 3.6);
   palette.border = border;
-  palette.divider = Mix(border, bg, 0.45);
+  palette.divider = Mix(palette.elevated, palette.text, 0.12);
   palette.caption = palette.dark ? Mix(bg, RGB(0, 0, 0), 0.30) : Mix(bg, RGB(255, 255, 255), 0.25);
   palette.captionText = EnsureContrast(palette.text, palette.caption, 4.6);
 
@@ -433,8 +442,9 @@ SettingsDialogPalette BuildSettingsDialogPalette(const SettingsThemeSource& sour
   palette.accentHover = TuneAgainstText(accent, RGB(255, 255, 255), 0.18, palette.accentText);
   palette.accentPressed = TuneAgainstText(accent, RGB(0, 0, 0), 0.18, palette.accentText);
   palette.focus = accent;
-  palette.headerText = EnsureContrast(accent, palette.elevated, 4.6);
-  palette.navSelected = Mix(palette.navBg, accent, palette.dark ? 0.22 : 0.16);
+  palette.headerText = EnsureContrast(palette.text, palette.elevated, 4.6);
+  palette.navSelected = Mix(palette.navBg, accent, palette.dark ? 0.18 : 0.12);
+  palette.navText = EnsureContrast(accent, palette.navSelected, 4.6);
   palette.bannerBg = Mix(bg, RGB(176, 112, 24), palette.dark ? 0.30 : 0.18);
   palette.bannerText = EnsureContrast(palette.text, palette.bannerBg, 4.6);
   return palette;
@@ -452,10 +462,6 @@ bool SettingsControlIsEnabled(const wchar_t* key, const SettingsValueLookup& loo
     // substitutes the accent and Borderless draws nothing.
     const std::wstring mode = lookup.Value(L"Themes.ContourBorderMode");
     return EqualsNoCase(mode, L"default") || EqualsNoCase(mode, L"custom");
-  }
-  if (KeyIs(key, L"Themes.PillBgColor") || KeyIs(key, L"Themes.TextPrimaryColor") ||
-      KeyIs(key, L"Themes.TextSecondaryColor")) {
-    return EqualsNoCase(lookup.Value(L"Themes.ThemePreset"), L"custom");
   }
   if (KeyIs(key, L"Themes.BackdropTint") || KeyIs(key, L"Themes.BackdropFillOpacity")) {
     const std::wstring appearance = lookup.Value(L"Appearance.BackdropMaterial");
@@ -477,12 +483,7 @@ bool SettingsControlIsEnabled(const wchar_t* key, const SettingsValueLookup& loo
       KeyIs(key, L"Modules.MediaPillClock") || KeyIs(key, L"Modules.MediaPillDate")) {
     return EnabledFlag(lookup, L"Modules.Media");
   }
-  if (KeyIs(key, L"Modules.ClockFormat") || KeyIs(key, L"Modules.ShowSeconds")) {
-    return EnabledFlag(lookup, L"Modules.Media") && EnabledFlag(lookup, L"Modules.MediaPillClock");
-  }
-  if (KeyIs(key, L"Modules.DateFormat") || KeyIs(key, L"Modules.DateFirst")) {
-    return EnabledFlag(lookup, L"Modules.Media") && EnabledFlag(lookup, L"Modules.MediaPillDate");
-  }
+  // Clock and date formats also apply to the independent time dashboard.
   if (KeyIs(key, L"Modules.WeatherCity") || KeyIs(key, L"Modules.WeatherFahrenheit")) {
     return EnabledFlag(lookup, L"Modules.Weather");
   }
@@ -643,6 +644,9 @@ bool SettingsThemeSelfTest() {
     check(Contrast(palette.muted, palette.windowBg) >= 3.0, (label + L" muted contrast").c_str());
     check(Contrast(palette.accentText, palette.accent) >= 4.5, (label + L" accent text").c_str());
     check(Contrast(palette.headerText, palette.elevated) >= 4.5, (label + L" header contrast").c_str());
+    check(Contrast(palette.label, palette.elevated) >= 4.5, L"label contrast");
+    check(Contrast(palette.value, palette.controlBg) >= 4.5, L"input contrast");
+    check(Contrast(palette.navText, palette.navSelected) >= 4.5, L"active navigation contrast");
     check(Contrast(palette.captionText, palette.caption) >= 4.5, (label + L" caption contrast").c_str());
   }
 
@@ -666,7 +670,12 @@ bool SettingsThemeSelfTest() {
     source.textSecondary = L"#9B9BA5";
     source.borderHex = L"#333338";
     const SettingsDialogPalette palette = BuildSettingsDialogPalette(source);
-    check(GetRValue(palette.pillBg) > 0x20 && GetRValue(palette.pillBg) < 0x40, L"nord ignores obsidian sentinels");
+    source.pillBg = L"#452667";
+    source.textPrimary = L"#F0F1F2";
+    source.textSecondary = L"#C0C1C2";
+    const auto restored = BuildSettingsDialogPalette(source);
+    check(restored.pillBg == palette.pillBg && restored.pillText == palette.pillText &&
+          restored.pillMuted == palette.pillMuted, L"built-in theme independent of custom colors");
   }
   {
     SettingsThemeSource source;
@@ -727,10 +736,14 @@ bool SettingsThemeSelfTest() {
     check(!SettingsControlIsEnabled(L"Behavior.UnhideOnHover", off), L"unhide off when never auto-hide");
     check(!SettingsControlIsEnabled(L"Themes.CustomAccentHex", off), L"accent hex off unless custom");
     check(!SettingsControlIsEnabled(L"Themes.ContourBorderHex", off), L"border hex off unless default");
-    check(!SettingsControlIsEnabled(L"Themes.PillBgColor", off), L"pill color off unless custom preset");
+    for (const auto* key : {L"Themes.PillBgColor", L"Themes.TextPrimaryColor", L"Themes.TextSecondaryColor"}) {
+      check(SettingsControlIsEnabled(key, off), L"custom colors editable from built-in themes");
+    }
     check(!SettingsControlIsEnabled(L"Themes.BackdropTint", off), L"backdrop tint off");
     check(!SettingsControlIsEnabled(L"Appearance.OffsetYExpanded", off), L"expanded offset off");
-    check(!SettingsControlIsEnabled(L"Modules.ClockFormat", off), L"clock format off");
+    check(SettingsControlIsEnabled(L"Modules.ClockFormat", off) &&
+          SettingsControlIsEnabled(L"Modules.DateFormat", off) &&
+          SettingsControlIsEnabled(L"Modules.ShowSeconds", off), L"dashboard without media");
     check(!SettingsControlIsEnabled(L"Modules.LyricsCacheMaxMB", off), L"lyrics cache size off");
     check(!SettingsControlIsEnabled(L"Modules.GameOverlayShowFps", off), L"overlay fps off");
     check(!SettingsControlIsEnabled(L"Modules.FileTrayMaxItems", off), L"file tray size off");

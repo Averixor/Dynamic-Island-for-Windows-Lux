@@ -1,0 +1,14 @@
+---
+description: After code changes, refresh installer assets without bumping version
+alwaysApply: true
+---
+
+# Refresh installer (no version bump)
+
+After any change that affects the built app (code, resources, settings UI, island, etc.):
+
+1. Run `app\build.bat` if the Release exe is not already fresh from this change.
+2. Run `scripts\make-release-assets.bat` to **overwrite** `dist\v%VER%\*` (portable + installer) for the **current** version.
+3. Do **not** change `LUX_APP_VERSION_STR`, CMake `VERSION`, tags, or RELEASE_NOTES version unless the user explicitly asks to bump/release a new version.
+
+Version numbers change only when the user says so.

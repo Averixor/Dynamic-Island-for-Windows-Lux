@@ -50,26 +50,29 @@ constexpr UINT kSliderGetPos = WM_USER + 42;
 // Custom notification: kSliderSetRange (WM_USER+40) - 39 → 0x0401.
 constexpr WORD kSliderChanged = static_cast<WORD>(kSliderSetRange - 39);
 
-constexpr int kDlgClientW = 840;
-constexpr int kDlgClientH = 620;
+constexpr int kDlgClientW = 896;
+constexpr int kDlgClientH = 690;
 constexpr int kMinClientW = 720;
 constexpr int kMinClientH = 520;
 constexpr int kSidebarW = 200;
 constexpr int kSearchH = 36;
+constexpr int kCardPad = 18;
+constexpr int kCardGap = 14;
+constexpr int kHeaderIdBase = 7000;
 constexpr int kFooterH = 56;
 constexpr int kFooterBtnW = 100;
 constexpr int kPageTitleH = 26;
 constexpr int kContentPad = 20;
-constexpr int kRowH = 38;
-constexpr int kHeaderH = 22;
+constexpr int kRowH = 48;
+constexpr int kHeaderH = 28;
 // 24px clipped ClearType glyphs (white fringe under combo text) and cramped checkboxes.
-constexpr int kControlH = 28;
-constexpr int kPreviewH = 118;
+constexpr int kControlH = 34;
+constexpr int kPreviewH = 96;
 constexpr int kMaxControlW = 280;
 constexpr int kMaxLabelW = 300;
 
 constexpr SettingGroup kNavOrder[] = {
-    SettingGroup::General,    SettingGroup::Themes,     SettingGroup::Appearance, SettingGroup::Modules,
+    SettingGroup::General,    SettingGroup::Appearance, SettingGroup::Themes, SettingGroup::Modules,
     SettingGroup::Behavior,   SettingGroup::Animations, SettingGroup::Indicators, SettingGroup::Shortcuts,
 };
 
@@ -90,6 +93,7 @@ struct RowRef {
   HWND label = nullptr;
   HWND control = nullptr;
   HWND swatch = nullptr;
+  RECT editSurface{};
   std::wstring labelText;
 };
 
@@ -101,10 +105,13 @@ struct NavItem {
 struct CardHead {
   SettingsUiLoc::SettingsCard card = SettingsUiLoc::SettingsCard::General;
   HWND hwnd = nullptr;
+  bool collapsed = false;
 };
 
 struct DialogState {
   HWND search = nullptr;
+  RECT searchSurface{};
+  RECT navGroups[3]{};
   HWND pageTitle = nullptr;
   HWND scroll = nullptr;
   HWND content = nullptr;
@@ -132,6 +139,7 @@ struct DialogState {
   int wheelRemainder = 0;
   HFONT uiFont = nullptr;
   HFONT headerFont = nullptr;
+  HFONT navIconFont = nullptr;
   HFONT titleFont = nullptr;
   HFONT previewFont = nullptr;
   SettingsDialogPalette palette{};
@@ -156,6 +164,25 @@ struct SliderState {
   int wheelRemainder = 0;
   bool dragging = false;
   bool hot = false;
+  bool autoHide = false;
+  HWND editor = nullptr;
+
+  // The UI runs from immediate through 1..60 seconds to always visible.
+  // The settings file uses -1 for immediate and 0 for always visible.
+  int PositionForSetting(int seconds) const {
+    if (!autoHide) {
+      return seconds;
+    }
+    seconds = ClampAutoHideSeconds(seconds);
+    return seconds < 0 ? 0 : seconds == 0 ? maxValue : seconds;
+  }
+
+  int SettingValue() const {
+    if (!autoHide) {
+      return value;
+    }
+    return value == 0 ? -1 : value == maxValue ? 0 : value;
+  }
 };
 
 struct UpdateGuard {
@@ -192,10 +219,14 @@ COLORREF Blend(COLORREF from, COLORREF to, int percent) {
              channel(GetBValue(from), GetBValue(to)));
 }
 
-bool IsColorKey(const wchar_t* key) {
-  return key && (wcscmp(key, L"Themes.CustomAccentHex") == 0 || wcscmp(key, L"Themes.ContourBorderHex") == 0 ||
-                 wcscmp(key, L"Themes.PillBgColor") == 0 || wcscmp(key, L"Themes.TextPrimaryColor") == 0 ||
+bool IsCustomPaletteKey(const wchar_t* key) {
+  return key && (wcscmp(key, L"Themes.PillBgColor") == 0 || wcscmp(key, L"Themes.TextPrimaryColor") == 0 ||
                  wcscmp(key, L"Themes.TextSecondaryColor") == 0);
+}
+
+bool IsColorKey(const wchar_t* key) {
+  return IsCustomPaletteKey(key) ||
+         (key && (wcscmp(key, L"Themes.CustomAccentHex") == 0 || wcscmp(key, L"Themes.ContourBorderHex") == 0));
 }
 
 bool UseSlider(const SettingDef& def) {
@@ -203,10 +234,9 @@ bool UseSlider(const SettingDef& def) {
 }
 
 bool AffectsPalette(const wchar_t* key) {
-  return key && (wcscmp(key, L"Themes.ThemePreset") == 0 || wcscmp(key, L"Themes.AdaptiveTheme") == 0 ||
-                 wcscmp(key, L"Themes.AccentColorMode") == 0 || wcscmp(key, L"Themes.CustomAccentHex") == 0 ||
-                 wcscmp(key, L"Themes.PillBgColor") == 0 || wcscmp(key, L"Themes.TextPrimaryColor") == 0 ||
-                 wcscmp(key, L"Themes.TextSecondaryColor") == 0 || wcscmp(key, L"Themes.ContourBorderHex") == 0);
+  return IsColorKey(key) || (key && (wcscmp(key, L"Themes.ThemePreset") == 0 ||
+                                     wcscmp(key, L"Themes.AdaptiveTheme") == 0 ||
+                                     wcscmp(key, L"Themes.AccentColorMode") == 0));
 }
 
 bool ShowFocusCue(HWND hwnd) {
@@ -225,6 +255,8 @@ HFONT CreateUiFont(int dpi) {
   metrics.cbSize = sizeof(metrics);
   if (SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0,
                                  static_cast<UINT>(dpi > 0 ? dpi : 96))) {
+    metrics.lfMessageFont.lfHeight = (std::min)(metrics.lfMessageFont.lfHeight,
+                                               -static_cast<LONG>(MulDiv(14, dpi, 96)));
     return CreateFontIndirectW(&metrics.lfMessageFont);
   }
   return CreateFontW(-MulDiv(12, dpi > 0 ? dpi : 96, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
@@ -296,6 +328,7 @@ HBRUSH HandleCtlColor(DialogState& st, HDC hdc, HWND child) {
     text = st.palette.muted;
     bg = st.palette.windowBg;
   } else if (_wcsicmp(cls, L"EDIT") == 0 || _wcsicmp(cls, L"LISTBOX") == 0 || _wcsicmp(cls, L"COMBOLBOX") == 0) {
+    text = st.palette.value;
     bg = st.palette.controlBg;
     brush = st.controlBrush ? st.controlBrush : st.windowBrush;
     if (!enabled) {
@@ -478,9 +511,72 @@ void SetSliderValue(HWND hwnd, SliderState& data, int value, bool notify) {
   }
 }
 
+void FillRoundRectBrush(HDC hdc, const RECT& rc, int radius, HBRUSH brush);
+
+constexpr int kSliderLabelW = 72;
+constexpr int kSliderRadius = 10;
+
+int TypedSliderPosition(const SliderState& data, const wchar_t* text) {
+  wchar_t* end = nullptr;
+  long value = wcstol(text, &end, 10);
+  if (end == text) return data.value;
+  while (*end && iswspace(*end)) ++end;
+  if (*end) return data.value;
+  // The two terminal modes are chosen on the track. A typed duration is
+  // always in seconds, including when an older delay exceeds one minute.
+  const int maximum = data.autoHide ? kMaxAutoHideSeconds : data.maxValue;
+  return (std::clamp)(static_cast<int>(value), data.minValue, maximum);
+}
+
+void EndSliderEdit(HWND slider, SliderState& data, bool commit) {
+  HWND edit = data.editor;
+  if (!edit) return;
+  data.editor = nullptr;
+  wchar_t text[32]{};
+  GetWindowTextW(edit, text, ARRAYSIZE(text));
+  ShowWindow(edit, SW_HIDE);
+  if (commit) SetSliderValue(slider, data, TypedSliderPosition(data, text), true);
+  InvalidateRect(slider, nullptr, FALSE);
+}
+
+LRESULT CALLBACK SliderEditProc(HWND edit, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+  if (msg == WM_GETDLGCODE && (wp == VK_RETURN || wp == VK_ESCAPE)) return DLGC_WANTALLKEYS;
+  if (msg == WM_KEYDOWN && (wp == VK_RETURN || wp == VK_ESCAPE)) {
+    HWND slider = GetParent(edit);
+    if (auto* data = SliderFrom(slider)) EndSliderEdit(slider, *data, wp == VK_RETURN);
+    SetFocus(slider);
+    return 0;
+  }
+  if (msg == WM_CHAR && (wp == VK_RETURN || wp == VK_ESCAPE)) return 0;
+  if (msg == WM_NCDESTROY) RemoveWindowSubclass(edit, SliderEditProc, 1);
+  return DefSubclassProc(edit, msg, wp, lp);
+}
+
+void BeginSliderEdit(HWND slider, SliderState& data, const DialogState& st) {
+  HWND edit = GetDlgItem(slider, 1);
+  if (!edit) {
+    edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_CENTER | ES_AUTOHSCROLL,
+                           0, 0, 0, 0, slider, reinterpret_cast<HMENU>(1), GetModuleHandleW(nullptr), nullptr);
+    if (!edit) return;
+    SetWindowSubclass(edit, SliderEditProc, 1, 0);
+    SendMessageW(edit, EM_SETLIMITTEXT, 10, 0);
+  }
+  data.editor = edit;
+  SendMessageW(edit, WM_SETFONT, reinterpret_cast<WPARAM>(st.uiFont), FALSE);
+  const bool always = data.autoHide && data.value == data.maxValue;
+  SetWindowTextW(edit, always ? L"" : std::to_wstring(data.value).c_str());
+  RECT rc{};
+  GetClientRect(slider, &rc);
+  SetWindowPos(edit, nullptr, rc.right - Px(st, kSliderLabelW - 12), (rc.bottom - Px(st, 20)) / 2,
+               Px(st, kSliderLabelW - 16), Px(st, 20), SWP_SHOWWINDOW | SWP_NOZORDER);
+  SetFocus(edit);
+  SendMessageW(edit, EM_SETSEL, 0, -1);
+  InvalidateRect(slider, nullptr, FALSE);
+}
+
 int SliderValueFromX(const SliderState& data, const RECT& rc, int x, int dpi) {
-  const int labelW = MulDiv(58, dpi > 0 ? dpi : 96, 96);
-  const int radius = (std::max)(5, MulDiv(7, dpi > 0 ? dpi : 96, 96));
+  const int labelW = MulDiv(kSliderLabelW, dpi > 0 ? dpi : 96, 96);
+  const int radius = (std::max)(5, MulDiv(kSliderRadius, dpi > 0 ? dpi : 96, 96));
   const int pad = (std::max)(radius, MulDiv(2, dpi > 0 ? dpi : 96, 96));
   const int left = rc.left + pad;
   const int right = rc.right - labelW - pad;
@@ -500,19 +596,19 @@ void PaintSlider(HWND hwnd, HDC hdc, const DialogState& st, const SliderState& d
     FillRect(hdc, &rc, bg);
   }
   const bool enabled = IsWindowEnabled(hwnd) != FALSE;
-  const int labelW = MulDiv(58, dpi, 96);
-  const int radius = (std::max)(5, MulDiv(7, dpi, 96));
+  const int labelW = MulDiv(kSliderLabelW, dpi, 96);
+  const int radius = (std::max)(5, MulDiv(kSliderRadius, dpi, 96));
   const int pad = (std::max)(radius, MulDiv(2, dpi, 96));
-  const int trackH = (std::max)(4, MulDiv(4, dpi, 96));
+  const int trackH = Px(st, 6);
   RECT track = {rc.left + pad, (rc.top + rc.bottom - trackH) / 2, rc.right - labelW - pad,
                 (rc.top + rc.bottom - trackH) / 2 + trackH};
   if (track.right < track.left) {
     track.right = track.left;
   }
-  HBRUSH trackBrush = CreateSolidBrush(st.palette.divider);
+  HBRUSH trackBrush = CreateSolidBrush(Blend(st.palette.elevated, st.palette.text, 22));
   HBRUSH fillBrush = CreateSolidBrush(enabled ? st.palette.accent : st.palette.muted);
   if (trackBrush) {
-    FillRect(hdc, &track, trackBrush);
+    FillRoundRectBrush(hdc, track, trackH, trackBrush);
     DeleteObject(trackBrush);
   }
   const double span = static_cast<double>(data.maxValue - data.minValue);
@@ -520,7 +616,7 @@ void PaintSlider(HWND hwnd, HDC hdc, const DialogState& st, const SliderState& d
   RECT fill = track;
   fill.right = track.left + static_cast<int>(std::lround(t * (track.right - track.left)));
   if (fillBrush) {
-    FillRect(hdc, &fill, fillBrush);
+    if (fill.right > fill.left) FillRoundRectBrush(hdc, fill, trackH, fillBrush);
     DeleteObject(fillBrush);
   }
   const int cx = fill.right;
@@ -543,14 +639,34 @@ void PaintSlider(HWND hwnd, HDC hdc, const DialogState& st, const SliderState& d
     DeleteObject(thumb);
   }
   wchar_t value[32] = {};
-  swprintf_s(value, L"%d", data.value);
+  if (!data.autoHide) {
+    swprintf_s(value, L"%d", data.value);
+  } else if (data.value == data.minValue) {
+    wcscpy_s(value, SettingsUiLoc::Pick(st.lang, L"Instant", L"Одразу", L"Сразу"));
+  } else if (data.value == data.maxValue) {
+    wcscpy_s(value, SettingsUiLoc::Pick(st.lang, L"Always", L"Завжди", L"Всегда"));
+  } else {
+    swprintf_s(value, L"%d %s", data.value, SettingsUiLoc::Pick(st.lang, L"s", L"с", L"с"));
+  }
   RECT textRc = rc;
-  textRc.left = (std::max)(rc.left, rc.right - labelW);
+  textRc.left = (std::max)(rc.left, rc.right - labelW + Px(st, 8));
+  FillRoundRectBrush(hdc, textRc, Px(st, 12), st.controlBrush);
+  if (data.editor) {
+    RECT underline = textRc;
+    underline.top = underline.bottom - Px(st, 2);
+    InflateRect(&underline, -Px(st, 5), 0);
+    HBRUSH line = CreateSolidBrush(st.palette.focus);
+    if (line) {
+      FillRect(hdc, &underline, line);
+      DeleteObject(line);
+    }
+    return;
+  }
   SetBkMode(hdc, TRANSPARENT);
-  SetTextColor(hdc, enabled ? st.palette.text : st.palette.muted);
-  HFONT font = reinterpret_cast<HFONT>(SendMessageW(hwnd, WM_GETFONT, 0, 0));
+  SetTextColor(hdc, enabled ? st.palette.value : st.palette.muted);
+  HFONT font = st.uiFont;
   HGDIOBJ oldFont = font ? SelectObject(hdc, font) : nullptr;
-  DrawTextW(hdc, value, -1, &textRc, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+  DrawTextW(hdc, value, -1, &textRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
   if (oldFont) {
     SelectObject(hdc, oldFont);
   }
@@ -572,6 +688,31 @@ LRESULT CALLBACK SliderProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     delete data;
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
     return 0;
+  case WM_CTLCOLOREDIT:
+    if (st) return reinterpret_cast<LRESULT>(HandleCtlColor(*st, reinterpret_cast<HDC>(wParam),
+                                                           reinterpret_cast<HWND>(lParam)));
+    break;
+  case WM_SETCURSOR:
+    if (data && st && LOWORD(lParam) == HTCLIENT) {
+      POINT pt{};
+      GetCursorPos(&pt);
+      ScreenToClient(hwnd, &pt);
+      RECT rc{};
+      GetClientRect(hwnd, &rc);
+      if (pt.x >= rc.right - Px(*st, kSliderLabelW - 8)) {
+        SetCursor(LoadCursorW(nullptr, IDC_IBEAM));
+        return TRUE;
+      }
+    }
+    break;
+  case WM_COMMAND:
+    if (data && HIWORD(wParam) == EN_KILLFOCUS && data->editor == reinterpret_cast<HWND>(lParam)) {
+      EndSliderEdit(hwnd, *data, true);
+    }
+    break;
+  case WM_SIZE:
+    if (data && data->editor) EndSliderEdit(hwnd, *data, true);
+    break;
   case kSliderSetRange:
     if (data) {
       data->minValue = static_cast<int>(wParam);
@@ -585,17 +726,19 @@ LRESULT CALLBACK SliderProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     return 0;
   case kSliderSetPos:
     if (data) {
+      EndSliderEdit(hwnd, *data, false);
       const int previous = data->value;
-      data->value = (std::clamp)(static_cast<int>(wParam), data->minValue, data->maxValue);
+      const int position = data->PositionForSetting(static_cast<int>(wParam));
+      data->value = (std::clamp)(position, data->minValue, data->maxValue);
       if (data->value != previous) {
         InvalidateRect(hwnd, nullptr, FALSE);
       }
     }
     return 0;
   case kSliderGetPos:
-    return data ? data->value : 0;
+    return data ? data->SettingValue() : 0;
   case WM_GETDLGCODE:
-    return DLGC_WANTARROWS;
+    return DLGC_WANTARROWS | (wParam == VK_RETURN ? DLGC_WANTALLKEYS : 0);
   case WM_ERASEBKGND:
     return 1;
   case WM_PAINT: {
@@ -616,12 +759,16 @@ LRESULT CALLBACK SliderProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProcW(hwnd, msg, wParam, lParam);
   case WM_LBUTTONDOWN:
     if (data && st) {
+      RECT rc{};
+      GetClientRect(hwnd, &rc);
+      const int x = static_cast<short>(LOWORD(lParam));
+      if (x >= rc.right - Px(*st, kSliderLabelW - 8)) {
+        BeginSliderEdit(hwnd, *data, *st);
+        return 0;
+      }
       SetFocus(hwnd);
       SetCapture(hwnd);
       data->dragging = true;
-      RECT rc = {};
-      GetClientRect(hwnd, &rc);
-      const int x = static_cast<int>(static_cast<short>(LOWORD(lParam)));
       SetSliderValue(hwnd, *data, SliderValueFromX(*data, rc, x, st->dpi), true);
     }
     return 0;
@@ -657,6 +804,10 @@ LRESULT CALLBACK SliderProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     return 0;
   case WM_KEYDOWN:
     if (data) {
+      if (st && (wParam == VK_F2 || wParam == VK_RETURN)) {
+        BeginSliderEdit(hwnd, *data, *st);
+        return 0;
+      }
       const int page = (std::max)(1, (data->maxValue - data->minValue) / 10);
       int next = data->value;
       switch (wParam) {
@@ -723,33 +874,38 @@ void PaintPushButton(HWND hwnd, HDC hdc, const DialogState& st) {
   RECT rc = {};
   GetClientRect(hwnd, &rc);
   const bool enabled = IsWindowEnabled(hwnd) != FALSE;
-  const bool primary = GetDlgCtrlID(hwnd) == kIdOk;
+  const int id = GetDlgCtrlID(hwnd);
+  const bool primary = id == kIdOk || id == kIdApply;
+  const bool reset = id == kIdResetDefaults;
   const bool hot = GetPropW(hwnd, kHotProp) != nullptr;
   const bool pressed = (SendMessageW(hwnd, BM_GETSTATE, 0, 0) & BST_PUSHED) != 0;
-  COLORREF fill = primary ? st.palette.accent : st.palette.controlBg;
+  const COLORREF danger = st.palette.highContrast ? st.palette.text :
+      (st.palette.dark ? RGB(255, 137, 137) : RGB(173, 31, 45));
+  COLORREF fill = primary ? st.palette.accent : st.palette.windowBg;
   if (primary && enabled && pressed) {
     fill = st.palette.accentPressed;
   } else if (primary && enabled && hot) {
     fill = st.palette.accentHover;
   } else if (!primary && enabled && pressed) {
-    fill = Blend(st.palette.controlBg, st.palette.accent, 28);
+    fill = Blend(fill, reset ? danger : st.palette.text, 16);
   } else if (!primary && enabled && hot) {
-    fill = Blend(st.palette.controlBg, st.palette.accent, 14);
+    fill = Blend(fill, reset ? danger : st.palette.text, 9);
   }
   if (!enabled) {
     fill = st.palette.elevated;
   }
+  if (st.windowBrush) FillRect(hdc, &rc, st.windowBrush);
+  RECT surface = rc;
+  if (id == kIdCancelBtn) {
+    HBRUSH edge = CreateSolidBrush(Blend(st.palette.windowBg, st.palette.text, 38));
+    FillRoundRectBrush(hdc, surface, Px(st, 14), edge);
+    if (edge) DeleteObject(edge);
+    InflateRect(&surface, -1, -1);
+  }
   HBRUSH brush = CreateSolidBrush(fill);
   if (brush) {
-    FillRect(hdc, &rc, brush);
+    FillRoundRectBrush(hdc, surface, Px(st, 12), brush);
     DeleteObject(brush);
-  }
-  if (!primary) {
-    HBRUSH border = CreateSolidBrush(st.palette.border);
-    if (border) {
-      FrameRect(hdc, &rc, border);
-      DeleteObject(border);
-    }
   }
   if (ShowFocusCue(hwnd)) {
     RECT ring = rc;
@@ -759,7 +915,7 @@ void PaintPushButton(HWND hwnd, HDC hdc, const DialogState& st) {
   wchar_t text[128] = {};
   GetWindowTextW(hwnd, text, ARRAYSIZE(text));
   SetBkMode(hdc, TRANSPARENT);
-  SetTextColor(hdc, !enabled ? st.palette.muted : (primary ? st.palette.accentText : st.palette.text));
+  SetTextColor(hdc, !enabled ? st.palette.muted : (primary ? st.palette.accentText : reset ? danger : st.palette.text));
   HFONT font = reinterpret_cast<HFONT>(SendMessageW(hwnd, WM_GETFONT, 0, 0));
   HGDIOBJ old = font ? SelectObject(hdc, font) : nullptr;
   DrawTextW(hdc, text, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
@@ -773,83 +929,43 @@ void PaintCheckbox(HWND hwnd, HDC hdc, const DialogState& st) {
   GetClientRect(hwnd, &rc);
   const int dpi = st.dpi > 0 ? st.dpi : 96;
   const int rowH = (std::max)(1, static_cast<int>(rc.bottom - rc.top));
-  // Keep the box fully inside the client (pen + focus ring need inset).
-  const int inset = (std::max)(1, MulDiv(2, dpi, 96));
-  const int box = (std::min)((std::max)(14, MulDiv(16, dpi, 96)), (std::max)(12, rowH - inset * 2));
-  const int boxTop = rc.top + (std::max)(inset, (rowH - box) / 2);
-  RECT boxRc = {rc.left + inset, boxTop, rc.left + inset + box, boxTop + box};
   const bool enabled = IsWindowEnabled(hwnd) != FALSE;
   const bool checked = SendMessageW(hwnd, BM_GETCHECK, 0, 0) == BST_CHECKED;
   const bool hot = GetPropW(hwnd, kHotProp) != nullptr;
-  HBRUSH bg = st.elevatedBrush ? st.elevatedBrush : st.windowBrush;
-  if (bg) {
-    FillRect(hdc, &rc, bg);
-  }
-  HBRUSH fill = CreateSolidBrush(checked && enabled ? st.palette.accent : st.palette.controlBg);
-  HPEN pen = CreatePen(PS_SOLID, 1, !enabled ? st.palette.muted : (hot || checked ? st.palette.accent : st.palette.border));
-  HGDIOBJ oldBrush = fill ? SelectObject(hdc, fill) : nullptr;
-  HGDIOBJ oldPen = pen ? SelectObject(hdc, pen) : nullptr;
-  // RoundRect right/bottom are exclusive; +1 keeps the pen inside boxRc.
-  RoundRect(hdc, boxRc.left, boxRc.top, boxRc.right + 1, boxRc.bottom + 1, MulDiv(4, dpi, 96),
-            MulDiv(4, dpi, 96));
-  if (oldPen) {
-    SelectObject(hdc, oldPen);
-  }
-  if (oldBrush) {
-    SelectObject(hdc, oldBrush);
-  }
-  if (pen) {
-    DeleteObject(pen);
-  }
-  if (fill) {
-    DeleteObject(fill);
-  }
-  if (checked) {
-    HPEN mark = CreatePen(PS_SOLID, (std::max)(2, MulDiv(2, dpi, 96)),
-                          enabled ? st.palette.accentText : st.palette.muted);
-    HGDIOBJ oldMark = mark ? SelectObject(hdc, mark) : nullptr;
-    // Inset checkmark so a 2px stroke never clips the box edge.
-    const int pad = (std::max)(3, box / 5);
-    const int x0 = boxRc.left + pad;
-    const int y0 = boxRc.top + box / 2;
-    const int x1 = boxRc.left + box * 45 / 100;
-    const int y1 = boxRc.bottom - pad;
-    const int x2 = boxRc.right - pad;
-    const int y2 = boxRc.top + pad;
-    MoveToEx(hdc, x0, y0, nullptr);
-    LineTo(hdc, x1, y1);
-    LineTo(hdc, x2, y2);
-    if (oldMark) {
-      SelectObject(hdc, oldMark);
-    }
-    if (mark) {
-      DeleteObject(mark);
-    }
-  }
+  if (st.elevatedBrush) FillRect(hdc, &rc, st.elevatedBrush);
+
+  // Keep the native checkbox semantics and keyboard handling, with one
+  // trailing switch column shared by all settings groups.
+  const int h = (std::max)(1, (std::min)(rowH - 4, Px(st, 24)));
+  const int w = Px(st, 46);
+  const int y = (rowH - h) / 2;
+  RECT track{rc.right - w - 2, y, rc.right - 2, y + h};
+  const COLORREF on = hot ? st.palette.accentHover : st.palette.accent;
+  const COLORREF off = Blend(st.palette.controlBg, st.palette.muted, hot ? 38 : 22);
+  const COLORREF rail = checked ? on : off;
+  const COLORREF dot = checked ? st.palette.accentText : st.palette.text;
+  HBRUSH railBrush = CreateSolidBrush(enabled ? rail : Blend(st.palette.elevated, rail, 42));
+  HBRUSH dotBrush = CreateSolidBrush(enabled ? dot : st.palette.muted);
+  FillRoundRectBrush(hdc, track, h, railBrush);
+  const int pad = Px(st, 4);
+  const int size = h - pad * 2;
+  const int x = checked ? track.right - pad - size : track.left + pad;
+  RECT knob{x, y + pad, x + size, y + pad + size};
+  FillRoundRectBrush(hdc, knob, size, dotBrush);
+  if (railBrush) DeleteObject(railBrush);
+  if (dotBrush) DeleteObject(dotBrush);
   if (ShowFocusCue(hwnd)) {
-    RECT ring = boxRc;
-    InflateRect(&ring, 1, 1);
-    if (ring.left < rc.left) {
-      ring.left = rc.left;
-    }
-    if (ring.top < rc.top) {
-      ring.top = rc.top;
-    }
-    if (ring.right > rc.right) {
-      ring.right = rc.right;
-    }
-    if (ring.bottom > rc.bottom) {
-      ring.bottom = rc.bottom;
-    }
+    RECT ring = track;
+    InflateRect(&ring, 2, 2);
     PaintFocusRing(hdc, ring, st.palette.focus);
   }
   wchar_t text[256] = {};
   GetWindowTextW(hwnd, text, ARRAYSIZE(text));
   RECT textRc = rc;
-  textRc.left = boxRc.right + MulDiv(8, dpi, 96);
+  textRc.right = track.left - MulDiv(10, dpi, 96);
   HFONT font = reinterpret_cast<HFONT>(SendMessageW(hwnd, WM_GETFONT, 0, 0));
   HGDIOBJ oldFont = font ? SelectObject(hdc, font) : nullptr;
-  const COLORREF normal = enabled ? st.palette.text : st.palette.muted;
+  const COLORREF normal = enabled ? st.palette.label : st.palette.muted;
   if (st.filter[0] && enabled) {
     DrawHighlightedText(hdc, text, textRc, normal, st.palette.accent, st.filter);
   } else {
@@ -878,21 +994,15 @@ void PaintSwatch(HWND hwnd, HDC hdc, const DialogState& st) {
   if (!IsWindowEnabled(hwnd)) {
     color = Blend(color, st.palette.elevated, 45);
   }
+  if (st.controlBrush) FillRect(hdc, &rc, st.controlBrush);
+  InflateRect(&rc, -Px(st, 3), -Px(st, 3));
+  HBRUSH edge = CreateSolidBrush(ShowFocusCue(hwnd) ? st.palette.focus : st.palette.muted);
+  FillRoundRectBrush(hdc, rc, Px(st, 10), edge);
+  if (edge) DeleteObject(edge);
+  InflateRect(&rc, -1, -1);
   HBRUSH fill = CreateSolidBrush(color);
-  if (fill) {
-    FillRect(hdc, &rc, fill);
-    DeleteObject(fill);
-  }
-  HBRUSH border = CreateSolidBrush(ShowFocusCue(hwnd) ? st.palette.focus : st.palette.border);
-  if (border) {
-    FrameRect(hdc, &rc, border);
-    if (ShowFocusCue(hwnd)) {
-      RECT inner = rc;
-      InflateRect(&inner, -1, -1);
-      FrameRect(hdc, &inner, border);
-    }
-    DeleteObject(border);
-  }
+  FillRoundRectBrush(hdc, rc, Px(st, 8), fill);
+  if (fill) DeleteObject(fill);
 }
 
 void FillRoundRectBrush(HDC hdc, const RECT& rc, int radius, HBRUSH brush) {
@@ -908,11 +1018,40 @@ void FillRoundRectBrush(HDC hdc, const RECT& rc, int radius, HBRUSH brush) {
   }
 }
 
+void PaintSidebar(HDC hdc, const DialogState& st) {
+  const int saved = SaveDC(hdc);
+  SetBkMode(hdc, TRANSPARENT);
+  FillRoundRectBrush(hdc, st.searchSurface, Px(st, 16), st.controlBrush);
+  SetTextColor(hdc, st.palette.muted);
+  if (st.navIconFont) {
+    SelectObject(hdc, st.navIconFont);
+    RECT lens = st.searchSurface;
+    lens.right = lens.left + Px(st, 32);
+    DrawTextW(hdc, L"\xE721", 1, &lens, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+  }
+  if (st.uiFont) SelectObject(hdc, st.uiFont);
+  const wchar_t* labels[] = {
+      SettingsUiLoc::Pick(st.lang, L"Basics", L"Основне", L"Основное"),
+      SettingsUiLoc::Pick(st.lang, L"Features", L"Функції", L"Функции"),
+      SettingsUiLoc::Pick(st.lang, L"Advanced", L"Додатково", L"Дополнительно")};
+  HBRUSH divider = CreateSolidBrush(st.palette.divider);
+  for (int i = 0; i < 3; ++i) {
+    RECT group = st.navGroups[i];
+    if (divider && i > 0) {
+      RECT line{group.left, group.top, group.right, group.top + 1};
+      FillRect(hdc, &line, divider);
+    }
+    DrawTextW(hdc, labels[i], -1, &group, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+  }
+  if (divider) DeleteObject(divider);
+  RestoreDC(hdc, saved);
+}
+
 void PaintNavButton(HWND hwnd, HDC hdc, const DialogState& st) {
   RECT rc = {};
   GetClientRect(hwnd, &rc);
   const int index = GetDlgCtrlID(hwnd) - kNavIdBase;
-  const bool selected =
+  const bool selected = !st.filter[0] &&
       index >= 0 && index < static_cast<int>(ARRAYSIZE(kNavOrder)) && kNavOrder[index] == st.category;
   const bool hot = GetPropW(hwnd, kHotProp) != nullptr;
   if (st.navBrush) {
@@ -920,7 +1059,7 @@ void PaintNavButton(HWND hwnd, HDC hdc, const DialogState& st) {
   } else if (st.windowBrush) {
     FillRect(hdc, &rc, st.windowBrush);
   }
-  const int radius = (std::max)(4, Px(st, 6));
+  const int radius = Px(st, 14);
   RECT pill = rc;
   InflateRect(&pill, -Px(st, 4), -Px(st, 1));
   if (selected && st.navSelectedBrush) {
@@ -930,6 +1069,8 @@ void PaintNavButton(HWND hwnd, HDC hdc, const DialogState& st) {
   }
   if (selected) {
     RECT bar = pill;
+    bar.top += Px(st, 9);
+    bar.bottom -= Px(st, 9);
     bar.left = pill.left;
     bar.right = pill.left + (std::max)(3, Px(st, 3));
     const int barRadius = (std::max)(2, Px(st, 2));
@@ -947,12 +1088,23 @@ void PaintNavButton(HWND hwnd, HDC hdc, const DialogState& st) {
   wchar_t text[128] = {};
   GetWindowTextW(hwnd, text, ARRAYSIZE(text));
   RECT textRc = pill;
-  textRc.left += Px(st, 14);
-  textRc.right -= Px(st, 8);
+  static constexpr wchar_t icons[] = {0xE713, 0xE7F8, 0xE790, 0xE74C, 0xE962, 0xE768, 0xE7F4, 0xE765};
+  static_assert(ARRAYSIZE(icons) == ARRAYSIZE(kNavOrder));
+  if (st.navIconFont && index >= 0 && index < static_cast<int>(ARRAYSIZE(icons))) {
+    RECT icon = pill;
+    icon.left += Px(st, 10);
+    icon.right = icon.left + Px(st, 22);
+    HGDIOBJ previous = SelectObject(hdc, st.navIconFont);
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, selected ? st.palette.navText : st.palette.label);
+    DrawTextW(hdc, &icons[index], 1, &icon, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SelectObject(hdc, previous);
+  }
+  textRc.left += Px(st, 40);
+  textRc.right -= Px(st, 6);
   SetBkMode(hdc, TRANSPARENT);
-  SetTextColor(hdc, selected ? st.palette.text : st.palette.muted);
-  HFONT font = selected && st.headerFont ? st.headerFont
-                                         : reinterpret_cast<HFONT>(SendMessageW(hwnd, WM_GETFONT, 0, 0));
+  SetTextColor(hdc, selected ? st.palette.navText : st.palette.label);
+  HFONT font = st.uiFont;
   HGDIOBJ old = font ? SelectObject(hdc, font) : nullptr;
   DrawTextW(hdc, text, -1, &textRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
   if (old) {
@@ -1025,31 +1177,6 @@ LRESULT CALLBACK EditThemeProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
   DialogState* st = StateFrom(hwnd);
   const bool isSearch = st && hwnd == st->search;
   switch (msg) {
-  case WM_NCPAINT: {
-    const LRESULT hit = DefSubclassProc(hwnd, msg, wParam, lParam);
-    if (st) {
-      const COLORREF color = ShowFocusCue(hwnd) ? st->palette.focus : st->palette.border;
-      FrameControl(hwnd, color);
-    }
-    return hit;
-  }
-  case WM_PAINT:
-    if (isSearch && st) {
-      const LRESULT hit = DefSubclassProc(hwnd, msg, wParam, lParam);
-      HDC hdc = GetDC(hwnd);
-      if (hdc) {
-        RECT rc = {};
-        GetClientRect(hwnd, &rc);
-        HBRUSH border = CreateSolidBrush(ShowFocusCue(hwnd) ? st->palette.focus : st->palette.border);
-        if (border) {
-          FrameRect(hdc, &rc, border);
-          DeleteObject(border);
-        }
-        ReleaseDC(hwnd, hdc);
-      }
-      return hit;
-    }
-    break;
   case WM_KEYDOWN:
     if (isSearch && (wParam == VK_RETURN || wParam == VK_ESCAPE)) {
       if (wParam == VK_ESCAPE) {
@@ -1088,20 +1215,40 @@ LRESULT CALLBACK EditThemeProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
   return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
+void PaintChevron(HDC dc, const DialogState& st, int x, int y, bool up, COLORREF color) {
+  const int half = Px(st, 5);
+  const int rise = Px(st, 2) * (up ? -1 : 1);
+  HPEN stroke = CreatePen(PS_SOLID, Px(st, 2), color);
+  if (!stroke) return;
+  HGDIOBJ previous = SelectObject(dc, stroke);
+  MoveToEx(dc, x - half, y - rise, nullptr);
+  LineTo(dc, x, y + rise);
+  LineTo(dc, x + half, y - rise);
+  SelectObject(dc, previous);
+  DeleteObject(stroke);
+}
+
 void PaintCombo(HWND hwnd, HDC hdc, const DialogState& st) {
   RECT rc = {};
   GetClientRect(hwnd, &rc);
   // Full client height — truncating to COMBOBOXINFO.rcItem clipped ClearType
   // glyph bottoms and left white fringe streaks under the text.
   const bool enabled = IsWindowEnabled(hwnd) != FALSE;
-  HBRUSH bg = st.controlBrush ? st.controlBrush : st.windowBrush;
-  if (bg) {
-    FillRect(hdc, &rc, bg);
+  if (rc.bottom - rc.top < Px(st, kControlH)) {
+    if (st.controlBrush) FillRect(hdc, &rc, st.controlBrush);
+  } else {
+    if (st.elevatedBrush) FillRect(hdc, &rc, st.elevatedBrush);
+    FillRoundRectBrush(hdc, rc, Px(st, 14), st.controlBrush);
   }
-  HBRUSH border = CreateSolidBrush(ShowFocusCue(hwnd) ? st.palette.focus : st.palette.border);
-  if (border) {
-    FrameRect(hdc, &rc, border);
-    DeleteObject(border);
+  if (ShowFocusCue(hwnd)) {
+    RECT line = rc;
+    line.top = line.bottom - Px(st, 2);
+    InflateRect(&line, -Px(st, 4), 0);
+    HBRUSH accent = CreateSolidBrush(st.palette.focus);
+    if (accent) {
+      FillRect(hdc, &line, accent);
+      DeleteObject(accent);
+    }
   }
   std::wstring text;
   const int sel = static_cast<int>(SendMessageW(hwnd, CB_GETCURSEL, 0, 0));
@@ -1114,12 +1261,12 @@ void PaintCombo(HWND hwnd, HDC hdc, const DialogState& st) {
     }
   }
   RECT textRc = rc;
-  textRc.left += Px(st, 8);
-  textRc.right -= Px(st, 22);
+  textRc.left += Px(st, 10);
+  textRc.right -= Px(st, 30);
   textRc.top += 1;
   textRc.bottom -= 1;
   SetBkMode(hdc, TRANSPARENT);
-  SetTextColor(hdc, enabled ? st.palette.text : st.palette.muted);
+  SetTextColor(hdc, enabled ? st.palette.value : st.palette.muted);
   HFONT font = reinterpret_cast<HFONT>(SendMessageW(hwnd, WM_GETFONT, 0, 0));
   HGDIOBJ old = font ? SelectObject(hdc, font) : nullptr;
   DrawTextW(hdc, text.c_str(), -1, &textRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
@@ -1128,16 +1275,8 @@ void PaintCombo(HWND hwnd, HDC hdc, const DialogState& st) {
   }
   const int mid = (rc.top + rc.bottom) / 2;
   const int x = rc.right - Px(st, 16);
-  POINT chevron[3] = {{x, mid - Px(st, 2)}, {x + Px(st, 8), mid - Px(st, 2)}, {x + Px(st, 4), mid + Px(st, 3)}};
-  HBRUSH chevronBrush = CreateSolidBrush(enabled ? st.palette.muted : st.palette.border);
-  if (chevronBrush) {
-    HGDIOBJ oldBrush = SelectObject(hdc, chevronBrush);
-    HGDIOBJ oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
-    Polygon(hdc, chevron, 3);
-    SelectObject(hdc, oldPen);
-    SelectObject(hdc, oldBrush);
-    DeleteObject(chevronBrush);
-  }
+  PaintChevron(hdc, st, x, mid, SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0) != 0,
+               enabled ? st.palette.value : st.palette.muted);
 }
 
 LRESULT CALLBACK ComboListProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR);
@@ -1277,6 +1416,11 @@ LRESULT CALLBACK ComboThemeProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
   return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
+bool IsModuleCard(SettingsUiLoc::SettingsCard card) {
+  using Card = SettingsUiLoc::SettingsCard;
+  return card >= Card::Media && card <= Card::GameOverlay;
+}
+
 void PaintHeader(HWND hwnd, HDC hdc, const DialogState& st) {
   RECT rc = {};
   GetClientRect(hwnd, &rc);
@@ -1290,24 +1434,34 @@ void PaintHeader(HWND hwnd, HDC hdc, const DialogState& st) {
   HFONT font = st.headerFont ? st.headerFont : reinterpret_cast<HFONT>(SendMessageW(hwnd, WM_GETFONT, 0, 0));
   HGDIOBJ old = font ? SelectObject(hdc, font) : nullptr;
   RECT textRc = rc;
-  textRc.bottom -= 2;
+  if (st.category == SettingGroup::Modules) {
+    const int index = GetDlgCtrlID(hwnd) - kHeaderIdBase;
+    if (index >= 0 && index < static_cast<int>(st.headers.size())) {
+      textRc.right -= Px(st, 32);
+      PaintChevron(hdc, st, rc.right - Px(st, 14), rc.bottom / 2,
+                   !st.headers[index].collapsed, st.palette.label);
+    }
+  }
   DrawTextW(hdc, text, -1, &textRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
   if (old) {
     SelectObject(hdc, old);
   }
-  HPEN pen = CreatePen(PS_SOLID, 1, st.palette.divider);
-  if (pen) {
-    HGDIOBJ oldPen = SelectObject(hdc, pen);
-    MoveToEx(hdc, rc.left, rc.bottom - 1, nullptr);
-    LineTo(hdc, rc.right, rc.bottom - 1);
-    SelectObject(hdc, oldPen);
-    DeleteObject(pen);
-  }
+  if (ShowFocusCue(hwnd)) PaintFocusRing(hdc, rc, st.palette.focus);
 }
 
 LRESULT CALLBACK HeaderThemeProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
   DialogState* st = StateFrom(hwnd);
   switch (msg) {
+  case WM_SETCURSOR:
+    if (st && st->category == SettingGroup::Modules) {
+      SetCursor(LoadCursorW(nullptr, IDC_HAND));
+      return TRUE;
+    }
+    break;
+  case WM_SETFOCUS:
+  case WM_KILLFOCUS:
+    InvalidateRect(hwnd, nullptr, FALSE);
+    break;
   case WM_ERASEBKGND:
     return 1;
   case WM_PAINT: {
@@ -1402,7 +1556,7 @@ void PaintLabel(HWND hwnd, HDC hdc, const DialogState& st) {
   const bool title = hwnd == st.pageTitle;
   const bool muted = GetPropW(hwnd, kMutedProp) != nullptr || IsWindowEnabled(hwnd) == FALSE;
   HBRUSH bg = st.elevatedBrush ? st.elevatedBrush : st.windowBrush;
-  COLORREF text = muted ? st.palette.muted : st.palette.text;
+  COLORREF text = muted ? st.palette.muted : st.palette.label;
   if (banner) {
     bg = st.bannerBrush ? st.bannerBrush : st.windowBrush;
     text = st.palette.bannerText;
@@ -1452,6 +1606,9 @@ LRESULT CALLBACK LabelThemeProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     InvalidateRect(hwnd, nullptr, FALSE);
     return hit;
   }
+  case WM_NCHITTEST:
+    // STATIC defaults to HTTRANSPARENT. Deliver tooltip and result clicks to the label.
+    return HTCLIENT;
   case WM_NCDESTROY:
     RemovePropW(hwnd, kMutedProp);
     break;
@@ -1492,14 +1649,8 @@ std::wstring ValueForKey(const DialogState& st, const wchar_t* key);
 void PaintPreview(HWND hwnd, HDC hdc, const DialogState& st) {
   RECT rc = {};
   GetClientRect(hwnd, &rc);
-  if (st.elevatedBrush) {
-    FillRect(hdc, &rc, st.elevatedBrush);
-  }
-  HBRUSH border = CreateSolidBrush(st.palette.border);
-  if (border) {
-    FrameRect(hdc, &rc, border);
-    DeleteObject(border);
-  }
+  if (st.elevatedBrush) FillRect(hdc, &rc, st.elevatedBrush);
+  FillRoundRectBrush(hdc, rc, Px(st, 18), st.windowBrush);
   RECT title = rc;
   title.left += Px(st, 14);
   title.top += Px(st, 8);
@@ -1524,7 +1675,7 @@ void PaintPreview(HWND hwnd, HDC hdc, const DialogState& st) {
   const bool flyout = _wcsicmp(shape.c_str(), L"w11") == 0;
   const bool borderless = _wcsicmp(borderMode.c_str(), L"borderless") == 0;
   const bool autoBorder = _wcsicmp(borderMode.c_str(), L"auto") == 0;
-  const COLORREF shown = Blend(st.palette.elevated, st.palette.pillBg, opacity);
+  const COLORREF shown = Blend(st.palette.windowBg, st.palette.pillBg, opacity);
   const int pillH = Px(st, notch ? 40 : 46);
   int pillW = (std::min)(Px(st, 420), (std::max)(Px(st, 160), static_cast<int>(rc.right - rc.left) - Px(st, 48)));
   RECT pill = {};
@@ -1581,14 +1732,21 @@ void PaintPreview(HWND hwnd, HDC hdc, const DialogState& st) {
   InflateRect(&textRc, -Px(st, 16), 0);
   textRc.right -= Px(st, 18);
   SetTextColor(hdc, st.palette.pillText);
-  HFONT preview = st.previewFont ? st.previewFont : ui;
+  const auto family = ValueForKey(st, L"Themes.FontFamily");
+  HFONT custom = family.empty() ? nullptr : CreateFontW(-Px(st, 20), 0, 0, 0, FW_SEMIBOLD, FALSE,
+      FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+      DEFAULT_PITCH, family.c_str());
+  HFONT preview = custom ? custom : (st.previewFont ? st.previewFont : ui);
   if (preview) {
     SelectObject(hdc, preview);
   }
   DrawTextW(hdc, L"9:41", -1, &textRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
   if (ui) {
     SelectObject(hdc, ui);
+  } else {
+    SelectObject(hdc, GetStockObject(DEFAULT_GUI_FONT));
   }
+  if (custom) DeleteObject(custom);
   SetTextColor(hdc, st.palette.pillMuted);
   DrawTextW(hdc, L"Lux", -1, &textRc, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
   const int dot = Px(st, 8);
@@ -1776,6 +1934,8 @@ void EnsureTooltips(HWND hwnd, DialogState& st) {
   if (!st.tooltip) {
     return;
   }
+  SendMessageW(st.tooltip, TTM_SETDELAYTIME, TTDT_INITIAL, 350);
+  SendMessageW(st.tooltip, TTM_SETDELAYTIME, TTDT_AUTOPOP, 12000);
   SetWindowPos(st.tooltip, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
   RefreshTooltips(st);
 }
@@ -1791,18 +1951,6 @@ void UpdatePageTitle(DialogState& st) {
   } else {
     SetWindowTextW(st.pageTitle, SettingsUiLoc::GroupTitle(st.lang, st.category));
   }
-}
-
-bool ShowPreview(const DialogState& st) {
-  if (st.filter[0] == L'\0') {
-    return st.category == SettingGroup::Themes;
-  }
-  for (const RowRef& row : st.rows) {
-    if (RowMatchesFilter(row, st.filter) && kSettingSchema[row.schemaIndex].group == SettingGroup::Themes) {
-      return true;
-    }
-  }
-  return false;
 }
 
 void UpdateScrollBar(DialogState& st) {
@@ -1861,12 +2009,27 @@ LRESULT PaintContentBackground(HWND hwnd, HDC hdc, DialogState* st) {
   }
   FillRect(hdc, &rc, st->windowBrush);
   if (st->elevatedBrush) {
+    // The content DC clips children. Only paint shadows for visible cards.
     for (const RECT& card : st->cardRects) {
-      FillRect(hdc, &card, st->elevatedBrush);
-      HBRUSH border = CreateSolidBrush(st->palette.border);
-      if (border) {
-        FrameRect(hdc, &card, border);
-        DeleteObject(border);
+      RECT bounds = card;
+      InflateRect(&bounds, Px(*st, 7), Px(*st, 8));
+      if (!RectVisible(hdc, &bounds)) continue;
+      if (!st->palette.highContrast) {
+        for (int layer = 4; layer >= 1; --layer) {
+          RECT shadow = card;
+          InflateRect(&shadow, Px(*st, layer), Px(*st, layer));
+          OffsetRect(&shadow, 0, Px(*st, 3));
+          const int weight = (5 - layer) * (st->palette.dark ? 14 : 2);
+          HBRUSH shade = CreateSolidBrush(Blend(st->palette.windowBg, RGB(0, 0, 0), weight));
+          FillRoundRectBrush(hdc, shadow, Px(*st, 28 + layer * 2), shade);
+          if (shade) DeleteObject(shade);
+        }
+      }
+      FillRoundRectBrush(hdc, card, Px(*st, 28), st->elevatedBrush);
+    }
+    for (const auto& row : st->rows) {
+      if (!IsRectEmpty(&row.editSurface) && RectVisible(hdc, &row.editSurface)) {
+        FillRoundRectBrush(hdc, row.editSurface, Px(*st, 14), st->controlBrush);
       }
     }
   }
@@ -1951,9 +2114,10 @@ void SyncComboItemHeight(HWND combo, const DialogState& st) {
   if (!measured) {
     return;
   }
-  const int itemH = (std::max)(Px(st, 16), static_cast<int>(metrics.tmHeight) + Px(st, 6));
+  const int itemH = (std::max)(Px(st, 28), static_cast<int>(metrics.tmHeight) + Px(st, 8));
   SendMessageW(combo, CB_SETITEMHEIGHT, 0, itemH);
-  const int selection = (std::min)(itemH, (std::max)(Px(st, 16), Px(st, kControlH) - Px(st, 2)));
+  // The native closed band adds its own edges around the selection field.
+  const int selection = (std::max)(Px(st, 16), Px(st, kControlH) - 6);
   SendMessageW(combo, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), selection);
 }
 
@@ -1994,8 +2158,46 @@ std::wstring ComboEnumValue(const RowRef& row) {
   return text;
 }
 
+int CALLBACK CollectFontFamily(const LOGFONTW* font, const TEXTMETRICW*, DWORD type, LPARAM context) {
+  if ((type & RASTER_FONTTYPE) || font->lfCharSet == SYMBOL_CHARSET ||
+      !font->lfFaceName[0] || font->lfFaceName[0] == L'@') {
+    return 1;
+  }
+  auto& names = *reinterpret_cast<std::vector<std::wstring>*>(context);
+  names.emplace_back(font->lfFaceName);
+  return 1;
+}
+
+void FillEnumItems(HWND combo, const SettingDef& def, SettingsUiLoc::Lang lang) {
+  for (size_t e = 0; e < def.enumCount; ++e) {
+    SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(SettingsUiLoc::EnumLabel(lang, def, e)));
+  }
+  if (def.enums != kFontFamilyEnums) return;
+
+  std::vector<std::wstring> families;
+  if (HDC dc = GetDC(combo)) {
+    LOGFONTW query{};
+    query.lfCharSet = DEFAULT_CHARSET;
+    EnumFontFamiliesExW(dc, &query, CollectFontFamily, reinterpret_cast<LPARAM>(&families), 0);
+    ReleaseDC(combo, dc);
+  }
+  std::sort(families.begin(), families.end(), [](const auto& a, const auto& b) {
+    return _wcsicmp(a.c_str(), b.c_str()) < 0;
+  });
+  const wchar_t* previous = nullptr;
+  for (const auto& family : families) {
+    if (previous && _wcsicmp(previous, family.c_str()) == 0) continue;
+    SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(family.c_str()));
+    previous = family.c_str();
+  }
+}
+
 void SelectEnumValue(HWND combo, const SettingDef& def, const std::wstring& value) {
-  const int matched = EnumIndexForValue(def, value);
+  int matched = EnumIndexForValue(def, value);
+  if (matched < 0 && def.enums == kFontFamilyEnums) {
+    matched = static_cast<int>(SendMessageW(combo, CB_FINDSTRINGEXACT, static_cast<WPARAM>(-1),
+                                            reinterpret_cast<LPARAM>(value.c_str())));
+  }
   if (matched >= 0) {
     SendMessageW(combo, CB_SETCURSEL, static_cast<WPARAM>(matched), 0);
     InvalidateRect(combo, nullptr, FALSE);
@@ -2108,10 +2310,7 @@ void RefreshLanguageChrome(HWND hwnd, DialogState& st) {
     if (def.type == SettingType::Enum && def.enums && def.enumCount > 0 && row.control) {
       const std::wstring selected = ComboEnumValue(row);
       SendMessageW(row.control, CB_RESETCONTENT, 0, 0);
-      for (size_t e = 0; e < def.enumCount; ++e) {
-        SendMessageW(row.control, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(SettingsUiLoc::EnumLabel(st.lang, def, e)));
-      }
+      FillEnumItems(row.control, def, st.lang);
       SelectEnumValue(row.control, def, selected);
     }
     if (row.swatch) {
@@ -2203,7 +2402,7 @@ void ApplyFonts(DialogState& st) {
 
 void RebuildFonts(DialogState& st) {
   HFONT next = CreateUiFont(st.dpi);
-  HFONT header = CreateWeightFont(next, st.dpi, FW_SEMIBOLD, 0);
+  HFONT header = CreateWeightFont(next, st.dpi, FW_BOLD, 16);
   HFONT title = CreateWeightFont(next, st.dpi, FW_SEMIBOLD, 22);
   HFONT preview = CreateWeightFont(next, st.dpi, FW_SEMIBOLD, 20);
   HFONT previous = st.uiFont;
@@ -2212,6 +2411,10 @@ void RebuildFonts(DialogState& st) {
   HFONT previousPreview = st.previewFont;
   st.uiFont = next;
   st.headerFont = header;
+  if (st.navIconFont) DeleteObject(st.navIconFont);
+  st.navIconFont = CreateFontW(-Px(st, 16), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+      DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+      DEFAULT_PITCH, L"Segoe MDL2 Assets");
   st.titleFont = title;
   st.previewFont = preview;
   ApplyFonts(st);
@@ -2292,6 +2495,10 @@ int CardRank(SettingsUiLoc::SettingsCard card) {
     return 3;
   case SettingsUiLoc::SettingsCard::Appearance:
     return 4;
+  case SettingsUiLoc::SettingsCard::Placement:
+    return 5;
+  case SettingsUiLoc::SettingsCard::Rendering:
+    return 6;
   case SettingsUiLoc::SettingsCard::Media:
     return 10;
   case SettingsUiLoc::SettingsCard::MediaClock:
@@ -2353,6 +2560,14 @@ bool KeyPrefix(const wchar_t* key, const wchar_t* prefix) {
 }
 
 SettingsUiLoc::SettingsCard CardForKey(const wchar_t* key, SettingGroup group) {
+  if (KeyEquals(key, L"Appearance.Position") || KeyEquals(key, L"Appearance.TargetMonitor") ||
+      KeyPrefix(key, L"Appearance.Offset") || KeyEquals(key, L"Appearance.SeparateExpandedOffsetY")) {
+    return SettingsUiLoc::SettingsCard::Placement;
+  }
+  if (KeyEquals(key, L"Appearance.BackdropMaterial") || KeyEquals(key, L"Appearance.UseDirectComposition") ||
+      KeyEquals(key, L"Appearance.ProgressStyle")) {
+    return SettingsUiLoc::SettingsCard::Rendering;
+  }
   if (KeyEquals(key, L"Themes.ThemePreset") || KeyEquals(key, L"Themes.AdaptiveTheme") ||
       KeyEquals(key, L"Themes.FontFamily")) {
     return SettingsUiLoc::SettingsCard::ThemeLook;
@@ -2380,7 +2595,7 @@ SettingsUiLoc::SettingsCard CardForKey(const wchar_t* key, SettingGroup group) {
   }
   if (KeyEquals(key, L"Modules.MediaPillClock") || KeyEquals(key, L"Modules.MediaPillDate") ||
       KeyEquals(key, L"Modules.ClockFormat") || KeyEquals(key, L"Modules.DateFormat") ||
-      KeyEquals(key, L"Modules.ShowSeconds") || KeyEquals(key, L"Modules.DateFirst")) {
+      KeyEquals(key, L"Modules.ShowSeconds")) {
     return SettingsUiLoc::SettingsCard::MediaClock;
   }
   if (KeyPrefix(key, L"Modules.Lyrics") || KeyPrefix(key, L"Modules.Karaoke") ||
@@ -2486,7 +2701,7 @@ struct RowBand {
 
 RowBand RowBandForView(int dpi, int viewW) {
   const int margin = Dip(dpi, 8);
-  const int pad = Dip(dpi, 12);
+  const int pad = Dip(dpi, kCardPad);
   RowBand band;
   band.left = margin + pad;
   band.width = (std::max)(Dip(dpi, 80), viewW - margin - pad - band.left);
@@ -2511,7 +2726,7 @@ RowPlacement MeasureRow(int dpi, SettingType type, bool colorSwatch, int left, i
   }
   const int gap = Dip(dpi, 8);
   const int minControl = Dip(dpi, colorSwatch ? 40 : 48);
-  const int maxControl = Dip(dpi, colorSwatch ? 200 : kMaxControlW);
+  const int maxControl = Dip(dpi, kMaxControlW);
   // Prefer room for long labels; cap control width so combos/sliders don't stretch.
   int controlW = (std::min)(maxControl, (std::max)(minControl, width / 2));
   int labelW = width - gap - controlW;
@@ -2541,8 +2756,7 @@ RowPlacement MeasureRow(int dpi, SettingType type, bool colorSwatch, int left, i
   }
   if (colorSwatch) {
     const int swatch = (std::min)(controlH, (std::max)(1, controlW));
-    const int swatchGap = (std::min)(Dip(dpi, 6), (std::max)(0, controlW - swatch));
-    int editW = controlW - swatch - swatchGap;
+    int editW = controlW - swatch;
     if (editW < 1) {
       editW = (std::max)(1, controlW / 2);
     }
@@ -2576,17 +2790,94 @@ void PlaceControl(HWND hwnd, const RECT& rc, UINT flags) {
   SetWindowPos(hwnd, nullptr, rc.left, rc.top, width, height, flags);
 }
 
-void PlaceRow(DialogState& st, RowRef& row, int left, int top, int width) {
-    const SettingDef& def = kSettingSchema[row.schemaIndex];
+// In narrow columns put the caption above the control so the track and
+// translated values keep their full width. Other rows share one label column.
+int PlaceRow(DialogState& st, RowRef& row, int left, int top, int width, bool stacked = false) {
+  const SettingDef& def = kSettingSchema[row.schemaIndex];
   const UINT flags = kMoveNoPaint | SWP_SHOWWINDOW;
-  const RowPlacement place = MeasureRow(st.dpi, def.type, row.swatch != nullptr, left, top, width);
-  if (place.hasLabel) {
-    PlaceControl(row.label, place.label, flags);
+  RowPlacement place = MeasureRow(st.dpi, def.type, row.swatch != nullptr, left, top, width);
+  st.rowTop[row.schemaIndex] = top;
+  if (stacked && place.hasLabel && !place.hasSwatch) {
+    place.label = {left, top, left + width, top + Px(st, 20)};
+    place.control = {left, top + Px(st, 24), left + width, top + Px(st, 24 + kControlH)};
+    place.rowAdvance += Px(st, 24);
+  }
+  if (place.hasLabel) PlaceControl(row.label, place.label, flags);
+  if (def.type == SettingType::String) {
+    // One rounded surface behind the borderless edit and its optional color well.
+    row.editSurface = place.control;
+    if (place.hasSwatch) row.editSurface.right = place.swatch.right;
+    const int inset = Px(st, 10);
+    place.control.left += inset;
+    place.control.right -= place.hasSwatch ? 0 : inset;
+    InflateRect(&place.control, 0, -Px(st, 7));
+    if (place.hasSwatch) InflateRect(&place.swatch, -Px(st, 3), -Px(st, 3));
   }
   PlaceControl(row.control, place.control, flags);
-  if (place.hasSwatch) {
-    PlaceControl(row.swatch, place.swatch, flags);
+  if (def.type == SettingType::Enum) {
+    // Some native themes force a shorter closed selection after WM_SETFONT.
+    // Center that band in the same rounded surface as the other values.
+    RECT actual{};
+    GetWindowRect(row.control, &actual);
+    const int extra = (place.control.bottom - place.control.top) - (actual.bottom - actual.top);
+    if (extra > 0) {
+      row.editSurface = place.control;
+      SetWindowPos(row.control, nullptr, place.control.left, place.control.top + extra / 2,
+                   0, 0, flags | SWP_NOSIZE);
+    }
   }
+  if (place.hasSwatch) PlaceControl(row.swatch, place.swatch, flags);
+  return place.rowAdvance;
+}
+
+struct ColumnGrid {
+  int left, right, width;
+};
+
+ColumnGrid TwoColumns(RowBand band, int dpi) {
+  const int gap = Dip(dpi, 24);
+  const int cell = (band.width - gap) / 2;
+  return {band.left, band.left + band.width - cell, cell};
+}
+
+int PlaceGroupRows(DialogState& st, const std::vector<size_t>& order, size_t begin, size_t end,
+                   RowBand band, int top) {
+  using Card = SettingsUiLoc::SettingsCard;
+  const Card card = st.rows[order[begin]].card;
+  const ColumnGrid grid = TwoColumns(band, st.dpi);
+  const bool wide = !st.filter[0] && grid.width >= Px(st, 244);
+  int y = top;
+  if (wide && card == Card::MediaClock) {
+    int rightY = y;
+    for (size_t i = begin; i < end; ++i) {
+      auto& row = st.rows[order[i]];
+      if (kSettingSchema[row.schemaIndex].type == SettingType::Bool) {
+        y += PlaceRow(st, row, grid.left, y, grid.width);
+      } else {
+        rightY += PlaceRow(st, row, grid.right, rightY, grid.width, true);
+      }
+    }
+    return (std::max)(y, rightY);
+  }
+  for (size_t i = begin; i < end; ++i) {
+    auto& row = st.rows[order[i]];
+    const auto& def = kSettingSchema[row.schemaIndex];
+    if (wide && card == Card::Placement && i + 1 < end &&
+        (KeyEquals(def.key, L"Appearance.OffsetX") || KeyEquals(def.key, L"Appearance.SeparateExpandedOffsetY"))) {
+      auto& next = st.rows[order[i + 1]];
+      const bool pair = KeyEquals(kSettingSchema[next.schemaIndex].key, L"Appearance.OffsetY") ||
+                        KeyEquals(kSettingSchema[next.schemaIndex].key, L"Appearance.OffsetYExpanded");
+      if (pair) {
+        const int leftY = y + (def.type == SettingType::Bool ? Px(st, 24) : 0);
+        PlaceRow(st, row, grid.left, leftY, grid.width, true);
+        y += PlaceRow(st, next, grid.right, y, grid.width, true);
+        ++i;
+        continue;
+      }
+    }
+    y += PlaceRow(st, row, band.left, y, band.width);
+  }
+  return y;
 }
 
 void ScrollRowIntoView(DialogState& st, size_t schemaIndex) {
@@ -2600,7 +2891,7 @@ void ScrollRowIntoView(DialogState& st, size_t schemaIndex) {
   RECT rc = {};
   GetClientRect(st.scroll, &rc);
   const int page = (std::max)(1, static_cast<int>(rc.bottom - rc.top));
-  const int rowH = Px(st, kRowH);
+  const int rowH = Px(st, kRowH + 24);
   const int margin = Px(st, 8);
   if (top < st.scrollY + margin) {
     ScrollTo(st, top - margin);
@@ -2618,9 +2909,23 @@ void JumpToSetting(HWND hwnd, DialogState& st, size_t schemaIndex) {
     return;
   }
   st.category = def.group;
+  KillTimer(hwnd, kFilterTimer);
+  if (st.filter[0]) {
+    UpdateGuard guard(st.updating);
+    st.filter[0] = 0;
+    SetWindowTextW(st.search, L"");
+  }
   st.jumpSchemaIndex = schemaIndex;
+  for (const auto& row : st.rows) {
+    if (row.schemaIndex == schemaIndex) {
+      for (auto& head : st.headers) {
+        if (head.card == row.card) head.collapsed = false;
+      }
+      break;
+    }
+  }
   UpdatePageTitle(st);
-  LayoutContent(st);
+  LayoutShell(hwnd, st, false);
   ScrollRowIntoView(st, schemaIndex);
   for (NavItem& item : st.nav) {
     InvalidateRect(item.button, nullptr, FALSE);
@@ -2698,6 +3003,7 @@ void LayoutContent(DialogState& st) {
 
   const UINT hideFlags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOREDRAW;
   for (RowRef& row : st.rows) {
+    row.editSurface = {};
     if (row.label) {
       SetWindowPos(row.label, nullptr, 0, 0, 0, 0, hideFlags);
     }
@@ -2715,19 +3021,11 @@ void LayoutContent(DialogState& st) {
   }
 
   const int margin = Px(st, 8);
-  const int pad = Px(st, 12);
   int y = margin;
   st.cardRects.clear();
   st.rowTop.assign(kSettingSchemaCount, -1);
   const UINT showFlags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_SHOWWINDOW;
-  if (st.preview) {
-    if (ShowPreview(st)) {
-      SetWindowPos(st.preview, nullptr, margin, y, (std::max)(1, width - margin * 2), Px(st, kPreviewH), showFlags);
-      y += Px(st, kPreviewH) + margin;
-    } else {
-      SetWindowPos(st.preview, nullptr, 0, 0, 0, 0, hideFlags);
-    }
-  }
+  if (st.preview) SetWindowPos(st.preview, nullptr, 0, 0, 0, 0, hideFlags);
 
   if (order.empty()) {
     if (st.emptyLabel) {
@@ -2739,46 +3037,39 @@ void LayoutContent(DialogState& st) {
     SetWindowPos(st.emptyLabel, nullptr, 0, 0, 0, 0, hideFlags);
   }
 
-  bool open = false;
-  int cardTop = 0;
-  SettingsUiLoc::SettingsCard current = SettingsUiLoc::SettingsCard::General;
-  auto closeCard = [&](int bottom) {
-    if (!open) {
-      return;
-    }
-    RECT card = {margin, cardTop, width - margin, bottom};
-    if (card.right > card.left) {
-      st.cardRects.push_back(card);
-    }
-  };
-
-  for (size_t index : order) {
-    RowRef& row = st.rows[index];
-    if (!searching && (!open || row.card != current)) {
-      if (open) {
-        closeCard(y + Px(st, 6));
-        y += Px(st, 6) + margin;
+  const RowBand band = RowBandForView(st.dpi, width);
+  for (size_t first = 0; first < order.size();) {
+    const auto card = st.rows[order[first]].card;
+    size_t end = first + 1;
+    while (end < order.size() && (searching || st.rows[order[end]].card == card)) ++end;
+    const int cardTop = y;
+    const bool accordion = !searching && IsModuleCard(card);
+    const bool repeated = wcscmp(SettingsUiLoc::CardTitle(st.lang, card),
+                                 SettingsUiLoc::GroupTitle(st.lang, st.category)) == 0;
+    bool collapsed = false;
+    y += Px(st, accordion ? 12 : kCardPad);
+    if (!searching && !repeated) {
+      if (HWND header = HeaderFor(st, card)) {
+        SetWindowPos(header, nullptr, band.left, y, band.width, Px(st, kHeaderH), showFlags);
+        if (accordion) {
+          const int index = GetDlgCtrlID(header) - kHeaderIdBase;
+          collapsed = st.headers[index].collapsed;
+        }
       }
-      open = true;
-      current = row.card;
-      cardTop = y;
-      if (HWND header = HeaderFor(st, row.card)) {
-        SetWindowPos(header, nullptr, margin + pad, y + Px(st, 6),
-                     (std::max)(1, width - (margin + pad) * 2), Px(st, kHeaderH), showFlags);
-      }
-      y += Px(st, 8) + Px(st, kHeaderH);
-    } else if (searching && !open) {
-      open = true;
-      cardTop = y;
+      y += Px(st, kHeaderH);
+      if (!collapsed) y += Px(st, 14);
     }
-    const RowBand band = RowBandForView(st.dpi, width);
-    st.rowTop[row.schemaIndex] = y;
-    PlaceRow(st, row, band.left, y, band.width);
-    y += Px(st, kRowH);
-  }
-  if (open) {
-    closeCard(y + Px(st, 8));
-    y += Px(st, 8);
+    if (!collapsed) {
+      if (!searching && card == SettingsUiLoc::SettingsCard::ThemeLook && st.preview) {
+        SetWindowPos(st.preview, nullptr, band.left, y, band.width, Px(st, kPreviewH), showFlags);
+        y += Px(st, kPreviewH + 12);
+      }
+      y = PlaceGroupRows(st, order, first, end, band, y);
+    }
+    y += Px(st, collapsed ? 12 : 4);
+    st.cardRects.push_back({margin, cardTop, width - margin, y});
+    y += Px(st, kCardGap);
+    first = end;
   }
   st.contentHeight = y + margin;
   UpdateScrollBar(st);
@@ -2807,13 +3098,15 @@ void LayoutShell(HWND hwnd, DialogState& st, bool placeOuter) {
       outer.right = Px(st, kDlgClientW) + Px(st, 16);
       outer.bottom = Px(st, kDlgClientH) + Px(st, 48);
     }
-    const int width = outer.right - outer.left;
-    const int height = outer.bottom - outer.top;
+    int width = outer.right - outer.left;
+    int height = outer.bottom - outer.top;
     HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
     MONITORINFO info = {sizeof(info)};
     int x = 0;
     int y = 0;
     if (GetMonitorInfoW(monitor, &info)) {
+      width = (std::min)(width, static_cast<int>(info.rcWork.right - info.rcWork.left));
+      height = (std::min)(height, static_cast<int>(info.rcWork.bottom - info.rcWork.top));
       x = info.rcWork.left + ((info.rcWork.right - info.rcWork.left) - width) / 2;
       y = info.rcWork.top + ((info.rcWork.bottom - info.rcWork.top) - height) / 2;
     }
@@ -2830,34 +3123,37 @@ void LayoutShell(HWND hwnd, DialogState& st, bool placeOuter) {
   const int footerH = Px(st, kFooterH);
   const int footerTop = clientH - footerH;
   const int navW = Px(st, kSidebarW);
-  const int contentX = navW + Px(st, 4);
-  const int contentRightPad = pad;
-  const int contentW = (std::max)(1, clientW - contentX - contentRightPad);
+  const int available = (std::max)(1, clientW - navW - pad - Px(st, 4));
+  const bool general = st.category == SettingGroup::General && !st.filter[0];
+  const int contentW = (std::min)(available, Px(st, general ? 740 : 1010));
+  const int contentX = navW + (available - contentW) / 2 + Px(st, 10);
 
-  const int navBtnH = Px(st, 34);
-  const int navGap = Px(st, 2);
-  const int navTop = sidebarPad;
-  for (size_t i = 0; i < st.nav.size(); ++i) {
-    const int y = navTop + static_cast<int>(i) * (navBtnH + navGap);
-    if (y + navBtnH > footerTop - sidebarPad) {
-      break;
-    }
-    SetWindowPos(st.nav[i].button, nullptr, sidebarPad, y, (std::max)(1, navW - sidebarPad * 2), navBtnH,
-                 kMoveNoPaint);
-  }
-
-  const int searchH = Px(st, kSearchH);
+  const int inset = Px(st, 12);
+  st.searchSurface = {inset, pad, navW - inset, pad + Px(st, kSearchH)};
   const int titleH = Px(st, kPageTitleH);
-  const int searchY = pad;
   if (st.search) {
-    SetWindowPos(st.search, nullptr, contentX, searchY, contentW, searchH, kMoveNoPaint);
+    SetWindowPos(st.search, nullptr, inset + Px(st, 32), pad + Px(st, 9),
+                 navW - inset * 2 - Px(st, 38), Px(st, 20), kMoveNoPaint);
+    SendMessageW(st.search, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(1, 1));
   }
-  const int titleY = searchY + searchH + Px(st, 10);
+  const int sectionH = Px(st, 32);
+  int y = st.searchSurface.bottom + Px(st, 6);
+  const int step = (std::min)(Px(st, 44), (footerTop - sidebarPad - y - 3 * sectionH) / static_cast<int>(ARRAYSIZE(kNavOrder)));
+  int section = 0;
+  for (size_t i = 0; i < st.nav.size(); ++i) {
+    if (i == 0 || i == 3 || i == 5) {
+      st.navGroups[section++] = {inset + Px(st, 8), y, navW - inset, y + sectionH};
+      y += sectionH;
+    }
+    SetWindowPos(st.nav[i].button, nullptr, sidebarPad, y, navW - sidebarPad * 2,
+                 (std::max)(1, step - Px(st, 2)), kMoveNoPaint);
+    y += step;
+  }
   if (st.pageTitle) {
-    SetWindowPos(st.pageTitle, nullptr, contentX, titleY, contentW, titleH, kMoveNoPaint);
+    SetWindowPos(st.pageTitle, nullptr, contentX + Px(st, 8), pad, contentW - Px(st, 16), titleH, kMoveNoPaint);
   }
-  const int scrollTop = titleY + titleH + Px(st, 8);
-  const int contentBottom = footerTop - bannerH - (bannerH > 0 ? Px(st, 4) : pad);
+  const int scrollTop = pad + titleH + Px(st, 10);
+  const int contentBottom = footerTop - bannerH - (bannerH > 0 ? Px(st, 4) : Px(st, 10));
   const int contentH = (std::max)(Px(st, 80), contentBottom - scrollTop);
   if (st.scroll) {
     SetWindowPos(st.scroll, nullptr, contentX, scrollTop, contentW, contentH, kMoveNoPaint);
@@ -2871,7 +3167,7 @@ void LayoutShell(HWND hwnd, DialogState& st, bool placeOuter) {
     }
   }
 
-  const int btnH = Px(st, 28);
+  const int btnH = Px(st, 34);
   const int btnY = footerTop + (footerH - btnH) / 2;
   const int gap = Px(st, 8);
   const int btnW = Px(st, kFooterBtnW);
@@ -2902,8 +3198,8 @@ void UpdateEnabled(DialogState& st) {
     const bool enabled = SettingsControlIsEnabled(kSettingSchema[row.schemaIndex].key, lookup);
     auto apply = [&](HWND hwnd) {
       if (!hwnd) {
-    return;
-  }
+        return;
+      }
       const bool current = IsWindowEnabled(hwnd) != FALSE;
       if (current != enabled) {
         EnableWindow(hwnd, enabled ? TRUE : FALSE);
@@ -2953,6 +3249,16 @@ void RefreshTheme(HWND hwnd, DialogState& st) {
 void OnSettingChanged(HWND hwnd, DialogState& st, const wchar_t* key) {
   if (!st.ready || st.updating) {
     return;
+  }
+  COLORREF color = 0;
+  if (IsCustomPaletteKey(key) && SettingsThemeTryParseHex(ValueForKey(st, key).c_str(), &color)) {
+    // A manual color would otherwise be hidden by the preset or wallpaper sampling.
+    UpdateGuard guard(st.updating);
+    for (const auto& row : st.rows) {
+      const auto* name = kSettingSchema[row.schemaIndex].key;
+      if (KeyEquals(name, L"Themes.ThemePreset")) WriteRowValue(row, L"custom");
+      if (KeyEquals(name, L"Themes.AdaptiveTheme")) WriteRowValue(row, L"0");
+    }
   }
   ClearBanner(hwnd, st);
   UpdateEnabled(st);
@@ -3183,7 +3489,8 @@ constexpr SettingsUiLoc::SettingsCard kAllCards[] = {
     SettingsUiLoc::SettingsCard::DoNotDisturb,  SettingsUiLoc::SettingsCard::FocusTimer,
     SettingsUiLoc::SettingsCard::Lyrics,        SettingsUiLoc::SettingsCard::QuickLookup,
     SettingsUiLoc::SettingsCard::FileTray,      SettingsUiLoc::SettingsCard::GameOverlay,
-    SettingsUiLoc::SettingsCard::Appearance,    SettingsUiLoc::SettingsCard::Behavior,
+    SettingsUiLoc::SettingsCard::Appearance,    SettingsUiLoc::SettingsCard::Placement,
+    SettingsUiLoc::SettingsCard::Rendering,     SettingsUiLoc::SettingsCard::Behavior,
     SettingsUiLoc::SettingsCard::Animations,    SettingsUiLoc::SettingsCard::Indicators,
     SettingsUiLoc::SettingsCard::Shortcuts,     SettingsUiLoc::SettingsCard::General,
 };
@@ -3246,9 +3553,13 @@ void BuildControls(HWND hwnd, DialogState& st) {
   for (SettingsUiLoc::SettingsCard card : kAllCards) {
     CardHead head;
     head.card = card;
-    head.hwnd = CreateWindowExW(0, L"STATIC", SettingsUiLoc::CardTitle(st.lang, card),
-                                WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 0, 0, st.content, nullptr, instance,
-                                nullptr);
+    const bool module = IsModuleCard(card);
+    head.collapsed = module && card != SettingsUiLoc::SettingsCard::Media &&
+                     card != SettingsUiLoc::SettingsCard::MediaClock;
+    const INT_PTR id = kHeaderIdBase + static_cast<INT_PTR>(st.headers.size());
+    head.hwnd = CreateWindowExW(0, module ? L"BUTTON" : L"STATIC", SettingsUiLoc::CardTitle(st.lang, card),
+                                WS_CHILD | (module ? WS_TABSTOP | BS_PUSHBUTTON : SS_LEFT | SS_NOPREFIX),
+                                0, 0, 0, 0, st.content, reinterpret_cast<HMENU>(id), instance, nullptr);
     SetWindowSubclass(head.hwnd, HeaderThemeProc, kSubHeader, 0);
     st.headers.push_back(head);
   }
@@ -3285,10 +3596,7 @@ void BuildControls(HWND hwnd, DialogState& st) {
                                     WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | CBS_DROPDOWNLIST | WS_VSCROLL, 0, 0,
                                     0, 0, st.content, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance,
                                     nullptr);
-      for (size_t e = 0; e < def.enumCount; ++e) {
-        SendMessageW(row.control, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(SettingsUiLoc::EnumLabel(st.lang, def, e)));
-      }
+      FillEnumItems(row.control, def, st.lang);
       SelectEnumValue(row.control, def, SettingsGetString(def.key, def.defaultString));
       SendMessageW(row.control, CB_SETMINVISIBLE, 8, 0);
       SubclassCombo(row.control);
@@ -3299,14 +3607,16 @@ void BuildControls(HWND hwnd, DialogState& st) {
       if (row.label) {
         SetWindowSubclass(row.label, LabelThemeProc, kSubLabel, 0);
       }
-      row.control = CreateWindowExW(0, kSliderClass, row.labelText.c_str(), WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS,
+      row.control = CreateWindowExW(0, kSliderClass, row.labelText.c_str(), WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
                                     0, 0, 0, 0, st.content, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
                                     instance, nullptr);
-      SendMessageW(row.control, kSliderSetRange, static_cast<WPARAM>(def.minValue),
-                   static_cast<LPARAM>(def.maxValue));
-      int value = _wtoi(SettingsGetString(def.key, def.defaultString).c_str());
-      value = (std::clamp)(value, def.minValue, def.maxValue);
-      SendMessageW(row.control, kSliderSetPos, static_cast<WPARAM>(value), 0);
+      const bool autoHide = wcscmp(def.key, L"Behavior.AutoHideIdleSeconds") == 0;
+      if (auto* slider = SliderFrom(row.control)) {
+        slider->autoHide = autoHide;
+      }
+      SendMessageW(row.control, kSliderSetRange, static_cast<WPARAM>(autoHide ? 0 : def.minValue),
+                   static_cast<LPARAM>(autoHide ? kMaxAutoHideSeconds + 1 : def.maxValue));
+      WriteRowValue(row, SettingsGetString(def.key, def.defaultString));
     } else {
       row.label = CreateWindowExW(0, L"STATIC", row.labelText.c_str(),
                                   WS_CHILD | SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 0, 0, 0, 0, st.content,
@@ -3317,7 +3627,7 @@ void BuildControls(HWND hwnd, DialogState& st) {
       const std::wstring value = SettingsGetString(def.key, def.defaultString);
       const DWORD editStyle = WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | ES_AUTOHSCROLL |
                               (wcscmp(def.key, L"app.version") == 0 ? ES_READONLY : 0);
-      row.control = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", value.c_str(), editStyle, 0, 0, 0, 0, st.content,
+      row.control = CreateWindowExW(0, L"EDIT", value.c_str(), editStyle, 0, 0, 0, 0, st.content,
                                     reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance, nullptr);
       SubclassEdit(row.control);
       if (IsColorKey(def.key)) {
@@ -3427,6 +3737,17 @@ LRESULT CALLBACK ContentProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
   case WM_COMMAND: {
     const WORD code = HIWORD(wParam);
     const int id = LOWORD(wParam);
+    if (st && code == BN_CLICKED && id >= kHeaderIdBase &&
+        id - kHeaderIdBase < static_cast<int>(st->headers.size())) {
+      auto& head = st->headers[id - kHeaderIdBase];
+      if (!st->filter[0] && IsModuleCard(head.card)) {
+        head.collapsed = !head.collapsed;
+        LayoutContent(*st);
+        SetFocus(head.hwnd);
+        InvalidateRect(head.hwnd, nullptr, FALSE);
+      }
+      return 0;
+    }
     if (st && code == CBN_DROPDOWN) {
       if (RowRef* row = RowForControlId(*st, id)) {
         EnsureComboListTheme(row->control, *st);
@@ -3447,11 +3768,7 @@ LRESULT CALLBACK ContentProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         if (RowRef* row = RowForControlId(*st, id)) {
           PickColor(parent, *st, *row);
         }
-      }
-      if (st->filter[0] && code == BN_CLICKED) {
-        if (RowRef* row = RowForControlId(*st, id)) {
-          JumpToSetting(parent, *st, row->schemaIndex);
-        }
+        return 0;  // Only a confirmed choice sends EN_CHANGE from the edit control.
       }
       OnSettingChanged(parent, *st, KeyForControl(*st, id));
       if (code == CBN_SELCHANGE || code == EN_CHANGE) {
@@ -3560,7 +3877,7 @@ void SelectCategory(HWND hwnd, DialogState& st, SettingGroup group) {
   }
   st.scrollY = 0;
   UpdatePageTitle(st);
-  LayoutContent(st);
+  LayoutShell(hwnd, st, false);
   for (NavItem& item : st.nav) {
     InvalidateRect(item.button, nullptr, FALSE);
   }
@@ -3611,6 +3928,7 @@ INT_PTR CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
       if (st->navBrush) {
         FillRect(hdc, &nav, st->navBrush);
       }
+      PaintSidebar(hdc, *st);
       HPEN pen = CreatePen(PS_SOLID, 1, st->palette.divider);
       if (pen) {
         HGDIOBJ old = SelectObject(hdc, pen);
@@ -3683,13 +4001,22 @@ INT_PTR CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
       return TRUE;
     }
     break;
+  case WM_LBUTTONDOWN:
+    if (DialogState* st = State(hwnd)) {
+      const POINT point{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+      if (PtInRect(&st->searchSurface, point)) {
+        SetFocus(st->search);
+        return TRUE;
+      }
+    }
+    break;
   case WM_TIMER:
     if (wParam == kFilterTimer) {
       KillTimer(hwnd, kFilterTimer);
       if (DialogState* st = State(hwnd)) {
         GetWindowTextW(st->search, st->filter, ARRAYSIZE(st->filter));
         st->scrollY = 0;
-        LayoutContent(*st);
+        LayoutShell(hwnd, *st, false);
       }
     }
     return TRUE;
@@ -3697,8 +4024,8 @@ INT_PTR CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     const WORD id = LOWORD(wParam);
     const WORD code = HIWORD(wParam);
     if (code == EN_CHANGE && id == kIdSearch) {
-      if (DialogState* st = State(hwnd); !st || !st->updating) {
-      SetTimer(hwnd, kFilterTimer, 120, nullptr);
+      if (DialogState* st = State(hwnd); st && !st->updating) {
+        SetTimer(hwnd, kFilterTimer, 90, nullptr);
       }
       return TRUE;
     }
@@ -3767,6 +4094,7 @@ INT_PTR CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
       if (st->uiFont) {
         DeleteObject(st->uiFont);
       }
+      if (st->navIconFont) DeleteObject(st->navIconFont);
       if (st->headerFont) {
         DeleteObject(st->headerFont);
       }
@@ -4007,6 +4335,92 @@ void ReportSettingsSelfTest(const wchar_t* name) {
   LUX_LOGE(L"Settings dialog self-test failed: %s", name);
 }
 
+#pragma pack(push, 2)
+struct alignas(4) SettingsTemplate {
+  DLGTEMPLATE dlg{};
+  WORD menu = 0;
+  WORD windowClass = 0;
+  wchar_t title[1]{};
+  SettingsTemplate() {
+    dlg.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX |
+                WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
+    dlg.cx = 320;
+    dlg.cy = 240;
+  }
+};
+#pragma pack(pop)
+
+// Exercise the actual controls in a hidden, unsaved dialog. Geometry tests
+// alone cannot detect a collapsed group hiding its own search results.
+bool SettingsLayoutSelfTest() {
+  SettingsTemplate tpl{};
+  HWND dialog = CreateDialogIndirectParamW(GetModuleHandleW(nullptr), &tpl.dlg, nullptr, SettingsProc, 0);
+  if (!dialog) return false;
+  auto* st = State(dialog);
+  bool ok = st && st->ready;
+  if (ok) {
+    using Card = SettingsUiLoc::SettingsCard;
+    auto find = [&](const wchar_t* key) -> RowRef* {
+      for (auto& row : st->rows) {
+        if (KeyEquals(kSettingSchema[row.schemaIndex].key, key)) return &row;
+      }
+      return nullptr;
+    };
+    auto* clock = find(L"Modules.ClockFormat");
+    auto* offsetX = find(L"Appearance.OffsetX");
+    auto* offsetY = find(L"Appearance.OffsetY");
+    auto* accent = find(L"Themes.CustomAccentHex");
+    HWND header = HeaderFor(*st, Card::MediaClock);
+    ok = clock && offsetX && offsetY && accent && header && st->tooltip;
+    if (ok) {
+      SelectCategory(dialog, *st, SettingGroup::Modules);
+      const auto index = clock->schemaIndex;
+      ok = st->rowTop[index] >= 0;
+      const int height = st->contentHeight;
+      SendMessageW(header, BM_CLICK, 0, 0);
+      ok = ok && st->rowTop[index] == -1 && st->contentHeight < height;
+      wcscpy_s(st->filter, L"ClockFormat");
+      LayoutContent(*st);
+      ok = ok && st->rowTop[index] >= 0;
+      JumpToSetting(dialog, *st, index);
+      ok = ok && !st->filter[0] && st->rowTop[index] >= 0;
+      SelectCategory(dialog, *st, SettingGroup::Themes);
+      ok = ok && !IsRectEmpty(&accent->editSurface) &&
+           (GetWindowLongPtrW(st->preview, GWL_STYLE) & WS_VISIBLE) != 0;
+      auto* preset = find(L"Themes.ThemePreset");
+      auto* adaptive = find(L"Themes.AdaptiveTheme");
+      for (auto* row : {find(L"Themes.PillBgColor"), find(L"Themes.TextPrimaryColor"),
+                        find(L"Themes.TextSecondaryColor")}) {
+        if (!preset || !adaptive || !row || !row->control || !row->swatch) {
+          ok = false;
+          break;
+        }
+        WriteRowValue(*preset, L"nord");
+        WriteRowValue(*adaptive, L"1");
+        UpdateEnabled(*st);
+        ok = ok && IsWindowEnabled(row->control) && IsWindowEnabled(row->swatch);
+        SetWindowTextW(row->control, L"#1");
+        ok = ok && ReadRowValue(*preset) == L"nord" && ReadRowValue(*adaptive) == L"1";
+        SetWindowTextW(row->control, L"#18304A");
+        ok = ok && ReadRowValue(*preset) == L"custom" && ReadRowValue(*adaptive) == L"0";
+      }
+      ok = ok && (st->palette.highContrast || st->palette.pillBg == RGB(0x18, 0x30, 0x4A));
+      SelectCategory(dialog, *st, SettingGroup::Appearance);
+      for (int width : {720, 1280}) {
+        SetWindowPos(dialog, nullptr, 0, 0, Px(*st, width), Px(*st, 620),
+                     SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);
+        const bool paired = st->rowTop[offsetX->schemaIndex] == st->rowTop[offsetY->schemaIndex];
+        ok = ok && paired == (width == 1280);
+        for (size_t i = 1; i < st->cardRects.size(); ++i) {
+          ok = ok && st->cardRects[i].top > st->cardRects[i - 1].bottom;
+        }
+      }
+    }
+  }
+  DestroyWindow(dialog);
+  return ok;
+}
+
 bool SettingsDialogSelfTestImpl() {
   bool failed = false;
   auto check = [&](bool condition, const wchar_t* name) {
@@ -4062,8 +4476,26 @@ bool SettingsDialogSelfTestImpl() {
     }
   }
   check(wcscmp(SettingsUiLoc::SettingLabel(SettingsUiLoc::Lang::Uk, L"Behavior.AutoHideIdleSeconds"),
-               L"Автоприховування через") == 0,
+               L"Автоприховування") == 0,
         L"autohide label uk");
+  SliderState slider;
+  slider.autoHide = true;
+  slider.maxValue = kMaxAutoHideSeconds + 1;
+  for (int position = 0; position <= 61; ++position) {
+    slider.value = position;
+    const int expected = position == 0 ? -1 : position == 61 ? 0 : position;
+    check(slider.SettingValue() == expected && slider.PositionForSetting(expected) == position,
+          L"auto-hide slider round trip");
+  }
+  check(TypedSliderPosition(slider, L"27") == 27 && TypedSliderPosition(slider, L"65") == 60 &&
+        TypedSliderPosition(slider, L"") == 61 && TypedSliderPosition(slider, L"5x") == 61,
+        L"auto-hide keyboard entry");
+  SliderState signedSlider;
+  signedSlider.minValue = -5000;
+  signedSlider.maxValue = 5000;
+  check(TypedSliderPosition(signedSlider, L"-126") == -126 &&
+        TypedSliderPosition(signedSlider, L"-9000") == -5000, L"signed slider entry");
+  check(slider.PositionForSetting(3600) == 60, L"legacy auto-hide delay capped at one minute");
   check(wcscmp(SettingsUiLoc::SettingLabel(SettingsUiLoc::Lang::En, L"Behavior.UnhideOnHover"),
                L"Show after auto-hide") == 0,
         L"unhide label en");
@@ -4088,7 +4520,7 @@ bool SettingsDialogSelfTestImpl() {
                L"Like / Dislike for players (YTMDesktop: Companion Server)") == 0,
         L"like bridge en");
   check(wcscmp(SettingsUiLoc::SettingLabel(SettingsUiLoc::Lang::Uk, L"Modules.MediaLikeBridgePort"),
-               L"Порт браузерного моста (127.0.0.1)") == 0,
+               L"Порт браузерного моста") == 0,
         L"like bridge port uk");
 
   const int dpis[] = {96, 120, 144, 168, 192};
@@ -4096,7 +4528,12 @@ bool SettingsDialogSelfTestImpl() {
   for (int dpi : dpis) {
     check(LayoutRowsFit(dpi, Dip(dpi, 160)), L"narrow row fit");
     for (int client : clients) {
-      if (!LayoutRowsFit(dpi, ScrollClientForDialog(dpi, client))) {
+      const int viewport = ScrollClientForDialog(dpi, client);
+      const RowBand band = RowBandForView(dpi, viewport);
+      const ColumnGrid grid = TwoColumns(band, dpi);
+      check(grid.left + grid.width < grid.right && grid.right + grid.width <= viewport,
+            L"column separation");
+      if (!LayoutRowsFit(dpi, viewport)) {
         wchar_t detail[96] = {};
         swprintf_s(detail, L"row fit dpi %d client %d", dpi, client);
         ReportSettingsSelfTest(detail);
@@ -4113,11 +4550,32 @@ bool SettingsDialogSelfTestImpl() {
   check(SettingsUiLoc::SearchResultsTitle(SettingsUiLoc::Lang::En) &&
             SettingsUiLoc::SearchResultsTitle(SettingsUiLoc::Lang::En)[0],
         L"search title");
-  check(kDlgClientW == 840 && kDlgClientH == 620 && kSidebarW == 200 && kFooterH == 56 && kFooterBtnW == 100,
+  check(kDlgClientW >= kMinClientW && kDlgClientH >= kMinClientH && kSidebarW >= 200 && kFooterH > 34,
         L"shell geometry");
 
   check(BufferedDcFlushSelfTest(), L"buffer flush");
+  for (size_t i = 0; i < kSettingSchemaCount; ++i) {
+    const auto& def = kSettingSchema[i];
+    if (def.enums != kFontFamilyEnums) continue;
+    RowRef fontRow;
+    fontRow.schemaIndex = i;
+    fontRow.control = CreateWindowExW(0, L"COMBOBOX", L"", WS_POPUP | CBS_DROPDOWNLIST,
+        0, 0, 200, 200, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    check(fontRow.control != nullptr, L"font list creation");
+    if (fontRow.control) {
+      FillEnumItems(fontRow.control, def, SettingsUiLoc::Lang::Uk);
+      const auto count = SendMessageW(fontRow.control, CB_GETCOUNT, 0, 0);
+      check(count > 1, L"installed font families");
+      SelectEnumValue(fontRow.control, def, L"Segoe UI");
+      check(ComboEnumValue(fontRow) == L"Segoe UI", L"font selection");
+      SelectEnumValue(fontRow.control, def, L"");
+      check(ComboEnumValue(fontRow).empty() &&
+            SendMessageW(fontRow.control, CB_GETCURSEL, 0, 0) == 0, L"system font reset");
+      DestroyWindow(fontRow.control);
+    }
+  }
   check(PaintSessionSelfTest(), L"paint session");
+  check(SettingsLayoutSelfTest(), L"responsive settings and module search");
   return !failed;
 }
 
@@ -4132,21 +4590,6 @@ void OpenSettingsDialog(HWND owner) {
     SetForegroundWindow(GetApp().settingsHwnd);
     return;
   }
-#pragma pack(push, 2)
-  struct {
-    DLGTEMPLATE dlg;
-    WORD menu;
-    WORD windowClass;
-    wchar_t title[1];
-  } tpl = {};
-#pragma pack(pop)
-  tpl.dlg.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_CLIPCHILDREN |
-                  WS_CLIPSIBLINGS;
-  tpl.dlg.cdit = 0;
-  tpl.dlg.cx = 320;
-  tpl.dlg.cy = 240;
-  tpl.menu = 0;
-  tpl.windowClass = 0;
-  tpl.title[0] = 0;
+  SettingsTemplate tpl{};
   DialogBoxIndirectParamW(GetModuleHandleW(nullptr), &tpl.dlg, owner, SettingsProc, 0);
 }

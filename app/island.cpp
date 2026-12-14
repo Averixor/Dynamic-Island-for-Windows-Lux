@@ -22,6 +22,7 @@
 #include "settings_api.h"
 #include "app_context.h"
 #include "island_zones.h"
+#include "idle_visibility.h"
 #include "main.h"
 #include "media_like_bridge.h"
 #include "menu_theme.h"
@@ -496,10 +497,13 @@ inline PerfTuning TuningFor(PerformanceProfile profile) {
     case PerformanceProfile::PowerSaving:
         return PerfTuning{30, 30.0, 15.0, 2.0, 10.0, 30.0, 2.0, 8.0, 4.0, 1500, 2000, 4000};
     case PerformanceProfile::Performance:
+        // Uncapped auto follows the monitor; continuous media still clamps below.
         return PerfTuning{0, 60.0, 30.0, 0.75, 5.0, 10.0, 1.0, 4.0, 1.5, 750, 800, 2000};
     case PerformanceProfile::Balanced:
     default:
-        return PerfTuning{0, 60.0, 30.0, 1.0, 5.0, 15.0, 1.0, 5.0, 2.0, 1000, 1200, 2500};
+        // Cap auto FPS at 60 so high-refresh monitors (144/240) do not keep the
+        // render thread spinning at panel rate during springs / continuous media.
+        return PerfTuning{60, 48.0, 24.0, 1.0, 5.0, 15.0, 1.0, 5.0, 2.0, 1000, 1200, 2500};
     }
 }
 struct Settings {
@@ -618,7 +622,6 @@ struct Settings {
     std::wstring dateFormat = L"digits-md";
     bool mediaPillClock = true;
     bool mediaPillDate = true;
-    bool dateFirst = false;
     int firstDayOfWeek = -1;
     std::wstring language = L"auto";
     bool fileTrayModule = true;
@@ -979,8 +982,15 @@ struct SpringValue {
         value = target = v;
         velocity = 0.0f;
     }
+    bool Moving() const {
+        return std::fabs(value - target) > 0.5f || std::fabs(velocity) > 0.5f;
+    }
     void Step(float totalDt, float stiffness, float damping) {
-        const float kFixedDt = 0.0005f;
+        if (value == target && velocity == 0.0f) {
+            return;
+        }
+        // 2ms fixed step (~8 substeps at 60 FPS) — 0.5ms was up to ~100/frame.
+        const float kFixedDt = 0.002f;
         while (totalDt > 0.0f) {
             float dt = std::min(totalDt, kFixedDt);
             const float displacement = value - target;
@@ -3361,7 +3371,6 @@ void LoadSettings() {
     if (next.dateFormat.empty()) {
         next.dateFormat = L"digits-md";
     }
-    next.dateFirst = AppSettingGetInt(L"Modules.DateFirst") != 0;
     const std::wstring firstDay = GetStringSettingCopy(L"Modules.FirstDayOfWeek");
     if (EqualsNoCase(firstDay, L"monday")) {
         next.firstDayOfWeek = 1;
@@ -3504,7 +3513,7 @@ void LoadSettings() {
         next.lyricsCacheMaxMB = capMb;
     }
     const std::wstring hideSec = GetStringSettingWithFallback(L"Behavior.AutoHideIdleSeconds", L"Appearance.AutoHideIdleSeconds");
-    next.autoHideIdleSeconds = hideSec.empty() ? 0 : _wtoi(hideSec.c_str());
+    next.autoHideIdleSeconds = hideSec.empty() ? 0 : ClampAutoHideSeconds(_wtoi(hideSec.c_str()));
     next.unhideOnHover = AppSettingGetInt(L"Behavior.UnhideOnHover") != 0;
     next.alwaysOnTop = AppSettingGetInt(L"Behavior.AlwaysOnTop") != 0;
     {
@@ -3560,15 +3569,10 @@ void LoadSettings() {
     };
     auto applyPreset = [&](Settings& target, int idx) {
         const ThemePalette& p = kThemePalettes[idx];
-        target.pillBgColor = resolveColor(
-            L"Themes.PillBgColor", {kThemePalettes[0].bg, L"#0D0D0F"},
-            ColorFromHex(p.bg, D2D1::ColorF(0.031f, 0.031f, 0.039f, 1.0f)));
-        target.textPrimaryColor = resolveColor(
-            L"Themes.TextPrimaryColor", {L"#FFFFFF", L"#F7F7F7"},
-            ColorFromHex(p.fg, D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f)));
-        target.textSecondaryColor = resolveColor(
-            L"Themes.TextSecondaryColor", {kThemePalettes[0].sec, L"#B0B0B8", L"#888888"},
-            ColorFromHex(p.sec, D2D1::ColorF(0.608f, 0.608f, 0.647f, 1.0f)));
+        // The three custom colors stay saved when switching back to a built-in preset.
+        target.pillBgColor = ColorFromHex(p.bg, target.pillBgColor);
+        target.textPrimaryColor = ColorFromHex(p.fg, target.textPrimaryColor);
+        target.textSecondaryColor = ColorFromHex(p.sec, target.textSecondaryColor);
         target.contourBorderColor = resolveColor(
             L"Themes.ContourBorderHex", {kThemePalettes[0].border, L"#333338"},
             ColorFromHex(p.border, D2D1::ColorF(0.118f, 0.118f, 0.133f, 1.0f)));
@@ -3682,25 +3686,6 @@ void LoadSettings() {
         next.contourBorderMode = next.contourBorderEnabled ? ContourBorderMode::Default : ContourBorderMode::Borderless;
     }
     next.clockAccentGlow = AppSettingGetInt(L"Themes.ClockAccentGlow") != 0;
-    // Policy changes only clear auto-park — never an explicit user hide.
-    {
-        const Settings prevFrame = GetSettingsCopy();
-        const bool wasAutoParked = g_autoHiddenParked.load(std::memory_order_relaxed);
-        const bool idleBecameNever =
-            next.autoHideIdleSeconds == 0 && prevFrame.autoHideIdleSeconds != 0;
-        const bool hoverUnhideEnabled =
-            next.unhideOnHover && !prevFrame.unhideOnHover;
-        if (wasAutoParked && (idleBecameNever || hoverUnhideEnabled) &&
-            !g_manuallyHidden.load(std::memory_order_relaxed)) {
-            g_autoHiddenParked = false;
-            g_hotkeyUnhideUntil.store(
-                NowSeconds() + (next.autoHideIdleSeconds > 0 ? next.autoHideIdleSeconds : 6.0));
-            if (g_hwnd) {
-                ShowWindow(g_hwnd, SW_SHOWNOACTIVATE);
-                PostMessageW(g_hwnd, WM_APP_NEW_EVENT, 0, 0);
-            }
-        }
-    }
     next.privacyDots = AppSettingGetInt(L"Indicators.PrivacyDots") != 0;
     next.privacyDotsMic = AppSettingGetInt(L"Indicators.PrivacyDotsMic") != 0;
     next.privacyDotsCam = AppSettingGetInt(L"Indicators.PrivacyDotsCam") != 0;
@@ -3788,7 +3773,6 @@ void LoadSettings() {
         next.mediaPillClock = defaults.mediaPillClock;
         next.mediaPillDate = defaults.mediaPillDate;
         next.showSeconds = defaults.showSeconds;
-        next.dateFirst = defaults.dateFirst;
         next.clockFormat = defaults.clockFormat;
         next.dateFormat = defaults.dateFormat;
         next.clockFollowSystem = defaults.clockFollowSystem;
@@ -4493,7 +4477,37 @@ void ResetIslandDragOffsets() {
     const int baseY = AppSettingGetInt(L"Appearance.OffsetY");
     ApplyLiveIslandOffsets(baseX, baseY);
 }
-int ResolveOffsetY(const Settings& settings, float windowHeight) {
+// A moving panel must not cancel the hover that moved it. Remember the
+// initial hit area in screen coordinates and bridge only its vertical span.
+struct ExpansionHover {
+    RECT source{};
+    bool active = false;
+
+    bool Update(bool enabled, bool hit, RECT pill, POINT cursor) {
+        if (!enabled) {
+            active = false;
+            return false;
+        }
+        if (!active && hit) {
+            source = pill;
+            InflateRect(&source, 9, 9);
+            if (!PtInRect(&source, cursor)) {
+                // Wake from the transparent edge of the hidden dock.
+                source = {cursor.x - 9, cursor.y - 9, cursor.x + 10, cursor.y + 10};
+            }
+            active = true;
+        }
+        if (active && !hit) {
+            RECT bridge = source;
+            bridge.top = std::min(source.top, pill.top);
+            bridge.bottom = std::max(source.bottom, pill.bottom);
+            active = PtInRect(&bridge, cursor) != FALSE;
+        }
+        return active;
+    }
+};
+
+int ResolveOffsetY(const Settings& settings, float windowHeight, int workHeight) {
     if (!settings.separateExpandedOffsetY) {
         return settings.offsetY;
     }
@@ -4504,7 +4518,14 @@ int ResolveOffsetY(const Settings& settings, float windowHeight) {
     const float t = (span <= 1.0f) ? 0.0f
                                    : Clamp((pillHeight - kCollapsedHeight) / span, 0.0f, 1.0f);
     const float collapsed = static_cast<float>(settings.offsetY);
-    const float expanded = static_cast<float>(settings.offsetYExpanded);
+    // Constrain the endpoint, not each intermediate animation frame. This keeps
+    // large offsets on screen without adding a discontinuity during expansion.
+    const bool bottom = IsBottomPosition(settings.position);
+    const bool flush = settings.notchStyle || settings.borderMergedMode;
+    const float edge = bottom ? 40.0f + kRenderPadY : (flush ? 0.0f : 8.0f + kRenderPadY);
+    const float room = std::max(0.0f, workHeight - scale * MediaLayout::kExpandedHeight);
+    const float expanded = Clamp(static_cast<float>(settings.offsetYExpanded),
+                                 bottom ? edge - room : -edge, bottom ? edge : room - edge);
     return static_cast<int>(std::lround(collapsed + (expanded - collapsed) * t));
 }
 POINT ComputeOverlayOrigin(const Settings& settings, int height, float pillWidth, float* subX) {
@@ -4541,7 +4562,7 @@ POINT ComputeOverlayOrigin(const Settings& settings, int height, float pillWidth
     if (subX) {
         *subX = windowLeft - windowLeftFloor;
     }
-    y += ResolveOffsetY(settings, static_cast<float>(height));
+    y += ResolveOffsetY(settings, static_cast<float>(height), work.bottom - work.top);
     return POINT{static_cast<LONG>(windowLeftFloor), static_cast<LONG>(y)};
 }
 constexpr float kStageContentWidth = 880.0f;
@@ -4595,7 +4616,7 @@ StageLayout ComputeStageLayout(const Settings& settings, float pillW, float pill
         break;
     }
     s.origin.x += settings.offsetX;
-    const int offsetY = ResolveOffsetY(settings, pillH + kRenderPadY * 2.0f);
+    const int offsetY = ResolveOffsetY(settings, pillH + kRenderPadY * 2.0f, work.bottom - work.top);
     if (IsBottomPosition(settings.position)) {
         s.origin.y = work.bottom - s.height - 40 + offsetY;
         s.pillTop = static_cast<float>(s.height) - kRenderPadY - pillH;
@@ -13722,6 +13743,39 @@ public:
                          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
     }
+    // True while expanded-media content is still moving (title/art/lyrics/play morph).
+    // Avoids a continuous paint loop for idle paused media under the cursor.
+    bool WantsContinuousMediaFrames() const {
+        if (titleAnimActive_) {
+            return true;
+        }
+        if (artMorphLin_ > 0.01f && artMorphLin_ < 0.999f) {
+            return true;
+        }
+        if (lyricsFxMix_ > 0.01f && lyricsFxMix_ < 0.999f) {
+            return true;
+        }
+        if (swapArtist_.start >= 0.0 || swapAlbum_.start >= 0.0) {
+            return true;
+        }
+        if (artFlipStart_ >= 0.0) {
+            return true;
+        }
+        if (playMorphInit_ && std::fabs(playMorph_ - playMorphTarget_) > 0.01f) {
+            return true;
+        }
+        if (lyricsScrollAnimStartTime_ >= 0.0 &&
+            std::fabs(lyricsScrollAnimTargetPos_ - lyricsScrollPos_) > 0.5f) {
+            return true;
+        }
+        if (immersiveMixLin_ > 0.01f && immersiveMixLin_ < 0.999f) {
+            return true;
+        }
+        if (!islandSettled_) {
+            return true;
+        }
+        return false;
+    }
     bool Render(const SharedState& state, const Settings& settings, const Activity& primary,
                 const std::optional<Activity>& leftPill, const std::optional<Activity>& rightPill,
                 float width, float height, float nudge, bool hover, bool pinned, double now) {
@@ -13833,14 +13887,12 @@ public:
         } else if (g_layoutDirty.exchange(false)) {
             upkeepPending_ = true;
         }
-        if (upkeepPending_) {
-            if (now - lastUpkeepAt_ > 0.25) {
-                upkeepPending_ = false;
-                lastUpkeepAt_ = now;
-                ApplyOverlayZOrder(hwnd_, pixelWidth, pixelHeight, settings.alwaysOnTop);
-            } else {
-                g_layoutDirty = true;
-            }
+        if (upkeepPending_ && (now - lastUpkeepAt_) > 0.25) {
+            // Do not re-arm g_layoutDirty every frame — that forced full-rate paints
+            // for 250ms after any layout change. Z-order can wait for the next wake.
+            upkeepPending_ = false;
+            lastUpkeepAt_ = now;
+            ApplyOverlayZOrder(hwnd_, pixelWidth, pixelHeight, settings.alwaysOnTop);
         }
         RECT dirty = {0, 0, pixelWidth, pixelHeight};
         if (!fullPaint && !compositionActive_) {
@@ -17081,29 +17133,14 @@ private:
         const std::wstring dateText = FormatIslandDate(local, settings.dateFormat, L"dddd, MMMM d");
         IDWriteTextFormat* bigFmt = timeDashboardFormat_ ? timeDashboardFormat_.Get() : hugeTextFormat_.Get();
         IDWriteTextFormat* smallFmt = dateDashboardFormat_ ? dateDashboardFormat_.Get() : boldTextFormat_.Get();
-        const std::wstring& headline = settings.dateFirst ? dateText : timeText;
-        const std::wstring& subline = settings.dateFirst ? timeText : dateText;
-        IDWriteTextFormat* headlineFmt = settings.dateFirst ? smallFmt : bigFmt;
-        IDWriteTextFormat* sublineFmt = settings.dateFirst ? bigFmt : smallFmt;
-        if (settings.dateFirst) {
-            const D2D1_RECT_F headRect = D2D1::RectF(rect.left, cy - 46.0f * scale, rect.right, cy - 22.0f * scale);
-            textBrush_->SetOpacity(0.92f);
-            target_->DrawTextW(headline.c_str(), static_cast<UINT32>(headline.size()), headlineFmt,
-                               headRect, textBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
-            const D2D1_RECT_F subRect = D2D1::RectF(rect.left, cy - 20.0f * scale, rect.right, cy + 44.0f * scale);
-            textBrush_->SetOpacity(0.98f);
-            target_->DrawTextW(subline.c_str(), static_cast<UINT32>(subline.size()), sublineFmt,
-                               subRect, textBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
-        } else {
-            const D2D1_RECT_F headRect = D2D1::RectF(rect.left, cy - 44.0f * scale, rect.right, cy + 20.0f * scale);
-            textBrush_->SetOpacity(0.98f);
-            target_->DrawTextW(headline.c_str(), static_cast<UINT32>(headline.size()), headlineFmt,
-                               headRect, textBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
-            const D2D1_RECT_F subRect = D2D1::RectF(rect.left, cy + 22.0f * scale, rect.right, cy + 46.0f * scale);
-            mutedBrush_->SetOpacity(0.85f);
-            target_->DrawTextW(subline.c_str(), static_cast<UINT32>(subline.size()), sublineFmt,
-                               subRect, mutedBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
-        }
+        const auto timeRect = D2D1::RectF(rect.left, cy - 44.0f * scale, rect.right, cy + 20.0f * scale);
+        const auto dateRect = D2D1::RectF(rect.left, cy + 22.0f * scale, rect.right, cy + 46.0f * scale);
+        textBrush_->SetOpacity(0.98f);
+        target_->DrawTextW(timeText.c_str(), static_cast<UINT32>(timeText.size()), bigFmt,
+                           timeRect, textBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
+        mutedBrush_->SetOpacity(0.85f);
+        target_->DrawTextW(dateText.c_str(), static_cast<UINT32>(dateText.size()), smallFmt,
+                           dateRect, mutedBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
         textBrush_->SetOpacity(0.98f);
         const bool micActive = state.system.micActive && settings.privacyDots && settings.privacyDotsMic;
         const bool camActive = state.system.cameraActive && settings.privacyDots && settings.privacyDotsCam;
@@ -22129,7 +22166,7 @@ private:
     float pairRightSeamX_ = -1.0f;
     float pairSeamY_ = -1.0f;
 };
-Activity ActivityForKind(IslandKind kind, const Settings& settings, const SharedState& state) {
+Activity ActivityForKind(IslandKind kind, const Settings& settings) {
     Activity activity;
     activity.kind = kind;
     switch (kind) {
@@ -22188,13 +22225,9 @@ Activity ActivityForKind(IslandKind kind, const Settings& settings, const Shared
         break;
     case IslandKind::Idle:
     default:
-        if (settings.autoHideIdleSeconds == -1 && !state.system.micActive && !state.system.cameraActive) {
-            activity.width = 0.0f;
-            activity.height = 0.0f;
-        } else {
-            activity.width = settings.weather ? 170.0f : 96.0f;
-            activity.height = IdleStripLayout::kHeight;
-        }
+        // Resolve hiding after hover, explicit show, privacy and alerts are known.
+        activity.width = settings.weather ? 170.0f : 96.0f;
+        activity.height = IdleStripLayout::kHeight;
         break;
     }
     activity.width *= settings.sizeScale;
@@ -22333,7 +22366,6 @@ inline void NotifyMouseThreadParkedChanged() {
         PostThreadMessageW(g_mouseThreadId, WM_NULL, 0, 0);
     }
 }
-std::atomic<int64_t> g_lastMouseWakeCheckMs = 0;
 bool PeekIslandDockRect(RECT* out) {
     if (!out || !g_dockCacheValid.load(std::memory_order_acquire)) {
         return false;
@@ -22348,17 +22380,13 @@ LRESULT CALLBACK LowLevelMouseProc(int nCode, WPARAM wParam, LPARAM lParam) {
     if (nCode == HC_ACTION && wParam == WM_MOUSEMOVE &&
         g_unhideOnHoverEnabled.load(std::memory_order_relaxed) &&
         g_autoHiddenParked.load(std::memory_order_relaxed)) {
-        const int64_t nowMs = static_cast<int64_t>(GetTickCount64());
-        const int64_t last = g_lastMouseWakeCheckMs.load(std::memory_order_relaxed);
-        if (nowMs - last >= 60) {
-            g_lastMouseWakeCheckMs.store(nowMs, std::memory_order_relaxed);
-            auto* info = reinterpret_cast<MSLLHOOKSTRUCT*>(lParam);
-            HWND hwnd = g_hwnd;
-            RECT dockRect = {};
-            if (hwnd && PeekIslandDockRect(&dockRect) && PtInRect(&dockRect, info->pt)) {
-                g_autoHiddenParked = false;
-                PostMessageW(hwnd, WM_APP_MOUSE_WAKE, 0, 0);
-            }
+        // Check the cached rectangle even on the last move of a quick gesture.
+        auto* info = reinterpret_cast<MSLLHOOKSTRUCT*>(lParam);
+        HWND hwnd = g_hwnd;
+        RECT dockRect = {};
+        if (hwnd && PeekIslandDockRect(&dockRect) && PtInRect(&dockRect, info->pt)) {
+            g_autoHiddenParked = false;
+            PostMessageW(hwnd, WM_APP_MOUSE_WAKE, 0, 0);
         }
     }
     return CallNextHookEx(g_mouseHook, nCode, wParam, lParam);
@@ -24355,12 +24383,12 @@ DWORD WINAPI RenderThreadProc(void*) {
     bool wasManuallyHidden = false;
     bool wasAutoHiddenParked = false;
     bool parkedForFullscreen = false;
-    static double lastInteractionTime = NowSeconds();
+    IdleVisibility idle{NowSeconds()};
+    bool dockHover = false;
+    ExpansionHover expansionHover;
     static bool isFullscreen = false;
     static double lastFullscreenCheck = -1.0;
     while (WaitForSingleObject(g_stopEvent, 0) == WAIT_TIMEOUT) {
-        frame = GetSettingsCopy();
-        GetIslandDockRect(frame);
         // Thread message pump: delivers WM_HOTKEY (RegisterHotKey on this thread), input, DPI, etc.
         MSG message = {};
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
@@ -24368,12 +24396,24 @@ DWORD WINAPI RenderThreadProc(void*) {
                 nudgeSpring.value = -6.0f;
                 nudgeSpring.velocity = 0.0f;
                 nudgeSpring.target = 0.0f;
-                lastInteractionTime = NowSeconds();
+                idle.lastInteraction = NowSeconds();
                 continue;
             }
             TranslateMessage(&message);
             DispatchMessageW(&message);  // WM_HOTKEY → OverlayWndProc on this thread
         }
+        // WM_APP_RELOAD_SETTINGS runs in the pump. Apply the new mode before
+        // deciding whether this thread can go back to an indefinite wait.
+        const int previousHideDelay = frame.autoHideIdleSeconds;
+        frame = GetSettingsCopy();
+        if (previousHideDelay != frame.autoHideIdleSeconds) {
+            idle = IdleVisibility{NowSeconds()};
+            g_hotkeyUnhideUntil.store(0.0);
+            if (!parkedForFullscreen && !g_manuallyHidden.load()) {
+                g_autoHiddenParked = false;
+            }
+        }
+        const RECT dockRect = GetIslandDockRect(frame);
         if (g_nudgePending.load(std::memory_order_relaxed)) {
             const double nudgeNow = NowSeconds();
             const double nudgePrev = g_lastNudgeTime.load(std::memory_order_relaxed);
@@ -24383,11 +24423,13 @@ DWORD WINAPI RenderThreadProc(void*) {
                 nudgeSpring.value = -6.0f;
                 nudgeSpring.velocity = 0.0f;
                 nudgeSpring.target = 0.0f;
-                lastInteractionTime = nudgeNow;
+                idle.lastInteraction = nudgeNow;
             }
         }
         bool justUnhidden = false;
         if (g_manuallyHidden.load()) {
+            expansionHover = {};
+            dockHover = false;
             g_autoHiddenParked = false;
             wasAutoHiddenParked = false;
             if (!wasManuallyHidden) {
@@ -24403,7 +24445,7 @@ DWORD WINAPI RenderThreadProc(void*) {
         }
         {
             static bool prevParkedForHook = false;
-            const bool parkedNow = g_autoHiddenParked.load(std::memory_order_relaxed);
+            const bool parkedNow = MouseWakeHookWanted();
             if (parkedNow != prevParkedForHook) {
                 prevParkedForHook = parkedNow;
                 NotifyMouseThreadParkedChanged();
@@ -24439,20 +24481,13 @@ DWORD WINAPI RenderThreadProc(void*) {
         }
         // Volume endpoint rebinding only while the island is visible.
         BindVolumeEndpoint();
-        if (wasManuallyHidden) {
+        if (wasManuallyHidden || (wasAutoHiddenParked && !g_autoHiddenParked.load())) {
             wasManuallyHidden = false;
-            justUnhidden = true;
-            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            lastInteractionTime = NowSeconds();
-            g_layoutDirty = true;
-            previousFrame = std::chrono::steady_clock::now();
-            nextFrameTarget = previousFrame;
-        }
-        if (wasAutoHiddenParked && !g_autoHiddenParked.load()) {
             wasAutoHiddenParked = false;
+            parkedForFullscreen = false;
             justUnhidden = true;
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            lastInteractionTime = NowSeconds();
+            idle.lastInteraction = NowSeconds();
             g_layoutDirty = true;
             previousFrame = std::chrono::steady_clock::now();
             nextFrameTarget = previousFrame;
@@ -24461,11 +24496,7 @@ DWORD WINAPI RenderThreadProc(void*) {
         const PerfTuning tune = TuningFor(frame.performanceProfile);
         const bool tabBusy = g_tabAnimating.load(std::memory_order_relaxed) &&
                              (now - g_tabLastPaintAt.load(std::memory_order_relaxed)) < 0.25;
-        const bool springBusy =
-            std::fabs(widthSpring.value - widthSpring.target) > 0.5f ||
-            std::fabs(heightSpring.value - heightSpring.target) > 0.5f ||
-            std::fabs(widthSpring.velocity) > 0.5f ||
-            std::fabs(heightSpring.velocity) > 0.5f;
+        const bool springBusy = widthSpring.Moving() || heightSpring.Moving();
         const bool pollBusy = tabBusy || springBusy;
         if (now >= nextBatteryPoll) {
             UpdateBatterySnapshot();
@@ -24631,14 +24662,18 @@ DWORD WINAPI RenderThreadProc(void*) {
         } else if (widthSpring.value > 1.0f && heightSpring.value > 1.0f) {
             hover = PtInRect(&pillRect, cursor) != FALSE;
         }
-        if (!hover && frame.unhideOnHover && widthSpring.value <= 1.0f) {
-            RECT dockRect = GetIslandDockRect(frame);
-            hover = PtInRect(&dockRect, cursor) != FALSE;
+        // Keep a dock wake alive while the pointer is in the activation area,
+        // even when the collapsed clock is narrower than that area.
+        if (widthSpring.value <= 1.0f) {
+            hover = false; // Client rectangles may still describe the last visible frame.
         }
+        dockHover = frame.unhideOnHover && (dockHover || widthSpring.value <= 1.0f) &&
+                    PtInRect(&dockRect, cursor) != FALSE;
+        hover = hover || dockHover;
         if (g_trayDragOver.load(std::memory_order_relaxed)) {
             hover = true;
         }
-        bool needsRender = false;
+        bool needsRender = justUnhidden;
         {
             static bool s_prevPrimaryDown = false;
             // Only sample the mouse button when click-to-expand can collapse.
@@ -24664,18 +24699,23 @@ DWORD WINAPI RenderThreadProc(void*) {
             needsRender = true;
         }
         const bool clickHeld = frame.expandOnClick && g_clickExpanded.load(std::memory_order_relaxed);
-        bool isHoverExpanded = clickHeld || (frame.expandOnHover && hover);
+        const bool holdExpansion = expansionHover.Update(
+            frame.separateExpandedOffsetY && frame.offsetYExpanded != frame.offsetY &&
+                frame.expandOnHover && !clickHeld && !pinned && !isFullscreen &&
+                !g_islandDragging.load(std::memory_order_relaxed),
+            hover, pillRect, cursor);
+        bool isHoverExpanded = clickHeld || holdExpansion || (frame.expandOnHover && hover);
         // Center keeps media or the clock. Technical and messenger pills sit beside it.
-        Activity primary = ActivityForKind(slots.center, frame, snapshot);
+        Activity primary = ActivityForKind(slots.center, frame);
         std::optional<Activity> leftPill;
         std::optional<Activity> rightPill;
         if (slots.center != IslandKind::Lookup) {
             if (slots.hasLeft) {
-                leftPill = ActivityForKind(slots.left, frame, snapshot);
+                leftPill = ActivityForKind(slots.left, frame);
                 leftPill->systemNotice = slots.leftSystemNotice;
             }
             if (slots.hasRight) {
-                rightPill = ActivityForKind(IslandKind::Notification, frame, snapshot);
+                rightPill = ActivityForKind(IslandKind::Notification, frame);
             }
         }
         if (primary.kind != previousPrimary) {
@@ -24684,7 +24724,7 @@ DWORD WINAPI RenderThreadProc(void*) {
                 nudgeSpring.velocity = 0.0f;
                 nudgeSpring.target = 0.0f;
             }
-            lastInteractionTime = now;
+            idle.lastInteraction = now;
         }
         previousPrimary = primary.kind;
         const bool recentTrackChange = frame.mediaAutoExpand &&
@@ -24700,38 +24740,16 @@ DWORD WINAPI RenderThreadProc(void*) {
         const bool sideAlert = leftPill.has_value() || rightPill.has_value();
         bool isTransientAlert = sideAlert || primary.kind == IslandKind::Lookup ||
                                 notificationShowing || recentTrackChange;
-        const bool unhideGraceActive = (now < g_hotkeyUnhideUntil.load());
-        const bool hoverUnhides = frame.unhideOnHover && hover;
-        bool currentlyHidden = false;
-        if (!unhideGraceActive) {
-            if (frame.autoHideIdleSeconds == -1 && !isTransientAlert && !pinned) {
-                currentlyHidden = true;
-            } else if (frame.autoHideIdleSeconds > 0) {
-                currentlyHidden = (now - lastInteractionTime > frame.autoHideIdleSeconds);
-            }
-        }
+        const double showUntil = g_hotkeyUnhideUntil.load();
+        const bool unhideGraceActive = now < showUntil;
         const bool gameMetricsPresent = primary.kind == IslandKind::Idle &&
                                         (frame.gameOverlay || g_gameOverlayPinned.load());
         if (gameMetricsPresent) {
             isHoverExpanded = false;
         }
-        if (currentlyHidden && !frame.unhideOnHover) {
-            isHoverExpanded = false;
-        } else if (isHoverExpanded || hoverUnhides || pinned || isTransientAlert || unhideGraceActive) {
-            lastInteractionTime = now;
-        }
-        bool isHidden = false;
-        if (!unhideGraceActive) {
-            if (frame.autoHideIdleSeconds == -1 && !isTransientAlert && !isHoverExpanded && !hoverUnhides && !pinned) {
-                isHidden = true;
-            } else if (frame.autoHideIdleSeconds > 0) {
-                if (hoverUnhides) {
-                    isHidden = false;
-                } else {
-                    isHidden = (now - lastInteractionTime > frame.autoHideIdleSeconds);
-                }
-            }
-        }
+        const bool interacting = hover || isHoverExpanded || pinned || isTransientAlert ||
+                                 g_islandDragging.load(std::memory_order_relaxed) || g_dragPending;
+        const bool isHidden = idle.Update(now, frame.autoHideIdleSeconds, interacting, showUntil);
         if (now - lastFullscreenCheck > 0.5) {
             const bool blacklistSleep = IsAppBlacklistActive(frame);
             const bool newFullscreen =
@@ -24970,12 +24988,9 @@ DWORD WINAPI RenderThreadProc(void*) {
         SetClickThrough(hwnd, (primary.kind == IslandKind::Idle && !sidePillsVisible &&
                                !draggingOrHover && !pinned) ||
                                   modifierHoverCT);
-        if (std::abs(widthSpring.velocity) > 0.01f || std::abs(widthSpring.target - widthSpring.value) > 0.01f ||
-            std::abs(heightSpring.velocity) > 0.01f || std::abs(heightSpring.target - heightSpring.value) > 0.01f ||
-            std::abs(nudgeSpring.velocity) > 0.01f || std::abs(nudgeSpring.target - nudgeSpring.value) > 0.01f ||
-            std::abs(volumeBarSpring.velocity) > 0.01f || std::abs(volumeBarSpring.target - volumeBarSpring.value) > 0.01f) {
-            needsRender = true;
-        }
+        const bool springMotion = widthSpring.Moving() || heightSpring.Moving() ||
+                                  nudgeSpring.Moving() || volumeBarSpring.Moving();
+        needsRender |= springMotion;
         {
             HMONITOR currentAnchor = nullptr;
             const RECT currentWork = GetAnchorWorkRectFor(frame.targetMonitor, &currentAnchor);
@@ -25025,8 +25040,12 @@ DWORD WINAPI RenderThreadProc(void*) {
             prevPinned = pinned;
         }
         const bool mediaShown = primary.kind == IslandKind::Media;
-        // Keep continuous frames when the media pill is expanded/pinned.
-        const bool mediaAnimating = mediaShown && (isHoverExpanded || pinned);
+        // Continuous frames only while content moves: playing (scrubber/karaoke) or
+        // in-flight media UI anims. Paused+expanded/hover no longer spins at ~60 FPS.
+        const bool mediaExpanded = mediaShown && (isHoverExpanded || pinned);
+        const bool mediaAnimating =
+            mediaExpanded &&
+            (snapshot.media.playing || renderer.WantsContinuousMediaFrames());
         const auto isTransientPill = [](IslandKind kind) {
             return kind == IslandKind::BatteryLow || kind == IslandKind::Clipboard ||
                    kind == IslandKind::Notification || kind == IslandKind::CapsLock ||
@@ -25147,7 +25166,7 @@ DWORD WINAPI RenderThreadProc(void*) {
             }
             renderer.Render(snapshot, renderSettings, primary, leftPill, rightPill,
                             widthSpring.value, heightSpring.value, nudgeSpring.value,
-                            hover, pinned, now);
+                            hover || holdExpansion, pinned, now);
         }
         const bool wantsAutoHiddenPark =
             !g_manuallyHidden.load() && !pinned && !isHoverExpanded && !isTransientAlert &&
@@ -25155,9 +25174,8 @@ DWORD WINAPI RenderThreadProc(void*) {
             widthSpring.value < 0.5f && heightSpring.value < 0.5f &&
             std::fabs(widthSpring.velocity) < 0.5f && std::fabs(heightSpring.velocity) < 0.5f;
         if (wantsAutoHiddenPark) {
-            if (frame.unhideOnHover) {
-                GetIslandDockRect(frame);
-            }
+            dockHover = false;
+            expansionHover = {};
             parkedForFullscreen = fullscreenSuppressed;
             wasAutoHiddenParked = true;
             g_autoHiddenParked = true;
@@ -25166,6 +25184,7 @@ DWORD WINAPI RenderThreadProc(void*) {
             setHighResTimer(false);
             continue;
         }
+        bool syncToDisplay = false;
         int targetFps = frame.targetFps;
         if (targetFps <= 0) {
             static int s_cachedRate = 60;
@@ -25178,19 +25197,12 @@ DWORD WINAPI RenderThreadProc(void*) {
             if (tune.autoFpsCap > 0) {
                 targetFps = (std::min)(targetFps, tune.autoFpsCap);
             }
+            // DwmFlush follows the display and would bypass a lower profile cap.
+            syncToDisplay = targetFps == s_cachedRate && targetFps <= 240;
         }
         targetFps = ClampInt(targetFps, 15, 240);
         double targetFrameMs = 1000.0 / static_cast<double>(targetFps);
-        const bool springsAnimating =
-            std::fabs(widthSpring.value - widthSpring.target) > 0.5f ||
-            std::fabs(heightSpring.value - heightSpring.target) > 0.5f ||
-            std::fabs(widthSpring.velocity) > 0.5f ||
-            std::fabs(heightSpring.velocity) > 0.5f ||
-            std::fabs(nudgeSpring.value) > 0.5f ||
-            std::fabs(nudgeSpring.velocity) > 0.5f ||
-            std::fabs(volumeBarSpring.value - volumeBarSpring.target) > 0.5f ||
-            std::fabs(volumeBarSpring.velocity) > 0.5f ||
-            g_tabAnimating.load(std::memory_order_relaxed);
+        const bool springsAnimating = springMotion || g_tabAnimating.load(std::memory_order_relaxed);
         if (continuousAnimation && !springsAnimating) {
             // Expanded media stays smooth; collapsed glance can run at a lower FPS.
             const double continuousFps = (isHoverExpanded || pinned) ? tune.continuousExpandedFps
@@ -25205,26 +25217,30 @@ DWORD WINAPI RenderThreadProc(void*) {
         if (!needsRender) {
             // Idle is event-driven. A long MsgWait keeps the thread asleep; hover/hotkeys
             // and shell messages still wake it immediately via QS_ALLINPUT.
-            MsgWaitForMultipleObjects(1, &g_stopEvent, FALSE, tune.idleWaitMs, QS_ALLINPUT);
+            // The transparent part of the dock does not receive WM_MOUSELEAVE.
+            const bool overGap = dockHover || (holdExpansion && !hover);
+            DWORD waitMs = overGap ? std::min<DWORD>(80, tune.idleWaitMs) : tune.idleWaitMs;
+            const double deadline = idle.NextHide(frame.autoHideIdleSeconds, showUntil);
+            if (!isHidden && deadline > 0.0) {
+                const double remaining = std::max(0.0, deadline - NowSeconds());
+                waitMs = std::min(waitMs, static_cast<DWORD>(std::ceil(remaining * 1000.0)));
+            }
+            MsgWaitForMultipleObjects(1, &g_stopEvent, FALSE, waitMs, QS_ALLINPUT);
             nextFrameTarget = std::chrono::steady_clock::now();
-        } else if (springsAnimating && frame.targetFps <= 0 && SUCCEEDED(DwmFlush())) {
+        } else if (springsAnimating && syncToDisplay && SUCCEEDED(DwmFlush())) {
             nextFrameTarget = std::chrono::steady_clock::now();
         } else {
             nextFrameTarget += std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                 std::chrono::duration<double, std::milli>(targetFrameMs));
             auto nowTime = std::chrono::steady_clock::now();
             if (nowTime < nextFrameTarget) {
-                double remainingMs = std::chrono::duration<double, std::milli>(nextFrameTarget - nowTime).count();
-                if (remainingMs >= 1.5) {
-                    MsgWaitForMultipleObjects(1, &g_stopEvent, FALSE,
-                                              static_cast<DWORD>(remainingMs - 0.5), QS_ALLINPUT);
-                }
-                // Busy-wait only for very high FPS spring motion; otherwise MsgWait is enough.
-                if (springsAnimating && targetFrameMs < 8.0) {
-                    while (std::chrono::steady_clock::now() < nextFrameTarget &&
-                           WaitForSingleObject(g_stopEvent, 0) == WAIT_TIMEOUT) {
-                        Sleep(1);
-                    }
+                const double remainingMs =
+                    std::chrono::duration<double, std::milli>(nextFrameTarget - nowTime).count();
+                // Keep input responsive without accumulating future deadlines during message bursts.
+                const DWORD result = MsgWaitForMultipleObjects(
+                    1, &g_stopEvent, FALSE, static_cast<DWORD>(std::ceil(remainingMs)), QS_ALLINPUT);
+                if (result != WAIT_TIMEOUT) {
+                    nextFrameTarget = std::chrono::steady_clock::now();
                 }
             } else {
                 nextFrameTarget = nowTime;
@@ -25477,6 +25493,33 @@ void StopThreads() {
 }
 // Outside the anonymous namespace so main.cpp can link --test-json.
 bool IslandZoneSelfTest(const wchar_t** failure) {
+    Settings placement;
+    placement.sizeScale = 1.0f;
+    placement.separateExpandedOffsetY = true;
+    placement.offsetY = 20;
+    placement.offsetYExpanded = 5000;
+    placement.position = Position::TopCenter;
+    const float expandedH = MediaLayout::kExpandedHeight + 2 * kRenderPadY;
+    if (ResolveOffsetY(placement, 44 + 2 * kRenderPadY, 720) != 20 ||
+        ResolveOffsetY(placement, expandedH, 720) > 720 - 184 - 42) {
+        if (failure) *failure = L"expanded Y work area";
+        return false;
+    }
+    for (LONG shift : {-300L, 300L}) {
+        ExpansionHover hover;
+        const RECT initial{100, 400, 200, 444};
+        const RECT moved{0, 400 + shift, 300, 584 + shift};
+        const POINT cursor{150, 420};
+        if (!hover.Update(true, true, initial, cursor) ||
+            !hover.Update(true, false, moved, cursor) ||
+            !hover.Update(true, false, moved, {150, 420 + shift / 2}) ||
+            !hover.Update(true, true, moved, {150, 420 + shift}) ||
+            hover.Update(true, false, moved, {400, 420}) ||
+            hover.Update(true, false, moved, cursor)) {
+            if (failure) *failure = L"expanded Y hover stability";
+            return false;
+        }
+    }
     return IslandZones::RunSelfTest(failure);
 }
 // Application runtime entry points; workers and the overlay live here.

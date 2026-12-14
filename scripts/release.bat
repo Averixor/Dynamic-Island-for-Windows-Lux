@@ -38,21 +38,8 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo ========== 1/2 app\build.bat (Release + smoke) ==========
-call app\build.bat
-if errorlevel 1 (
-  echo FAILED: build/smoke - not tagging
-  exit /b %ERRORLEVEL%
-)
-
-echo.
-echo ========== 2/2 scripts\make-release-assets.bat ==========
-set LUX_REQUIRE_INSTALLER=1
-call scripts\make-release-assets.bat
-if errorlevel 1 (
-  echo FAILED: release assets / VERSIONINFO - not tagging
-  exit /b %ERRORLEVEL%
-)
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0_build-release.ps1" -CurrentVersion "%VER%"
+if errorlevel 1 exit /b 1
 
 echo.
 echo ========== READY TO TAG ==========

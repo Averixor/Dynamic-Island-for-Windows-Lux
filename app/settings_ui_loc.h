@@ -36,6 +36,8 @@ enum class SettingsCard {
   FileTray,
   GameOverlay,
   Appearance,
+  Placement,
+  Rendering,
   Behavior,
   Animations,
   Indicators,
@@ -193,17 +195,17 @@ inline const wchar_t* SettingLabel(Lang lang, const wchar_t* key) {
     return Pick(lang, L"Auto DPI scale", L"Автомасштаб DPI", L"Автомасштаб DPI");
   }
   if (wcscmp(key, L"Appearance.OffsetX") == 0) {
-    return Pick(lang, L"Offset X", L"Зсув X", L"Смещение X");
+    return Pick(lang, L"Horizontal offset", L"Зсув по горизонталі", L"Сдвиг по горизонтали");
   }
   if (wcscmp(key, L"Appearance.OffsetY") == 0) {
-    return Pick(lang, L"Offset Y", L"Зсув Y", L"Смещение Y");
+    return Pick(lang, L"Vertical offset", L"Зсув по вертикалі", L"Сдвиг по вертикали");
   }
   if (wcscmp(key, L"Appearance.SeparateExpandedOffsetY") == 0) {
-    return Pick(lang, L"Separate expanded Y offset", L"Окремий Y для розгорнутого",
-                L"Отдельный Y для раскрытого");
+    return Pick(lang, L"Separate expanded offset", L"Окремий зсув при розгортанні",
+                L"Отдельный сдвиг при раскрытии");
   }
   if (wcscmp(key, L"Appearance.OffsetYExpanded") == 0) {
-    return Pick(lang, L"Expanded offset Y", L"Зсув Y (розгорнутий)", L"Смещение Y (раскрытый)");
+    return Pick(lang, L"Expanded vertical offset", L"Зсув після розгортання", L"Сдвиг при раскрытии");
   }
   if (wcscmp(key, L"Appearance.ProgressStyle") == 0) {
     return Pick(lang, L"Progress style", L"Стиль прогресу", L"Стиль прогресса");
@@ -231,7 +233,7 @@ inline const wchar_t* SettingLabel(Lang lang, const wchar_t* key) {
     return Pick(lang, L"Always on top", L"Поверх усіх вікон", L"Поверх всех окон");
   }
   if (wcscmp(key, L"Behavior.AutoHideIdleSeconds") == 0) {
-    return Pick(lang, L"Auto-hide after", L"Автоприховування через", L"Автоскрытие через");
+    return Pick(lang, L"Auto-hide", L"Автоприховування", L"Автоскрытие");
   }
   if (wcscmp(key, L"Behavior.ExpandMode") == 0) {
     return Pick(lang, L"Open on", L"Розкриття", L"Раскрытие");
@@ -280,7 +282,7 @@ inline const wchar_t* SettingLabel(Lang lang, const wchar_t* key) {
                 L"Режим акцентного цвета");
   }
   if (wcscmp(key, L"Themes.CustomAccentHex") == 0) {
-    return Pick(lang, L"Custom accent (#hex)", L"Власний акцент (#hex)", L"Свой акцент (#hex)");
+    return Pick(lang, L"Custom accent (HEX)", L"Власний акцент (HEX)", L"Свой акцент (HEX)");
   }
   if (wcscmp(key, L"Themes.AccentBloom") == 0) {
     return Pick(lang, L"Accent bloom", L"Світіння акценту", L"Свечение акцента");
@@ -363,8 +365,8 @@ inline const wchar_t* SettingLabel(Lang lang, const wchar_t* key) {
                 L"Лайк / дизлайк для плееров (YTMDesktop: Companion Server)");
   }
   if (wcscmp(key, L"Modules.MediaLikeBridgePort") == 0) {
-    return Pick(lang, L"Browser bridge port (127.0.0.1)", L"Порт браузерного моста (127.0.0.1)",
-                L"Порт браузерного моста (127.0.0.1)");
+    return Pick(lang, L"Browser bridge port", L"Порт браузерного моста",
+                L"Порт браузерного моста");
   }
   if (wcscmp(key, L"Modules.MediaExpandBlocklist") == 0) {
     return Pick(lang, L"Media expand blocklist", L"Чорний список авторозгортання медіа",
@@ -481,9 +483,6 @@ inline const wchar_t* SettingLabel(Lang lang, const wchar_t* key) {
   }
   if (wcscmp(key, L"Modules.ShowSeconds") == 0) {
     return Pick(lang, L"Always show seconds", L"Завжди з секундами", L"Всегда с секундами");
-  }
-  if (wcscmp(key, L"Modules.DateFirst") == 0) {
-    return Pick(lang, L"Date first", L"Дата першою", L"Дата первой");
   }
   if (wcscmp(key, L"Themes.BackdropTint") == 0) {
     return Pick(lang, L"Backdrop tint", L"Відтінок фону", L"Оттенок фона");
@@ -631,6 +630,9 @@ inline const wchar_t* ClickThroughModifierLabel(Lang lang, const wchar_t* value)
 inline const wchar_t* EnumLabel(Lang lang, const SettingDef& def, size_t index) {
   if (!def.enums || index >= def.enumCount) {
     return L"";
+  }
+  if (def.enums == kFontFamilyEnums) {
+    return Pick(lang, L"System default", L"Системний", L"Системный");
   }
   if (wcscmp(def.key, L"Themes.BackdropMaterial") == 0 ||
       wcscmp(def.key, L"Appearance.BackdropMaterial") == 0) {
@@ -899,7 +901,7 @@ inline const wchar_t* EnumLabel(Lang lang, const SettingDef& def, size_t index) 
 inline const wchar_t* CardTitle(Lang lang, SettingsCard card) {
   switch (card) {
   case SettingsCard::ThemeLook:
-    return Pick(lang, L"Theme", L"Тема", L"Тема");
+    return Pick(lang, L"Island style", L"Стиль острова", L"Стиль острова");
   case SettingsCard::ThemeAccent:
     return Pick(lang, L"Accent", L"Акцент", L"Акцент");
   case SettingsCard::ThemeSurface:
@@ -941,7 +943,11 @@ inline const wchar_t* CardTitle(Lang lang, SettingsCard card) {
   case SettingsCard::GameOverlay:
     return Pick(lang, L"Game overlay", L"Ігровий оверлей", L"Игровой оверлей");
   case SettingsCard::Appearance:
-    return GroupTitle(lang, SettingGroup::Appearance);
+    return Pick(lang, L"Size and shape", L"Розмір і форма", L"Размер и форма");
+  case SettingsCard::Placement:
+    return Pick(lang, L"Position on screen", L"Положення на екрані", L"Положение на экране");
+  case SettingsCard::Rendering:
+    return Pick(lang, L"Visual effects", L"Візуальні ефекти", L"Визуальные эффекты");
   case SettingsCard::Behavior:
     return GroupTitle(lang, SettingGroup::Behavior);
   case SettingsCard::Animations:

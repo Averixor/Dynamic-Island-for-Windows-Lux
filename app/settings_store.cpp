@@ -982,6 +982,17 @@ void RuntimeSaveDebounced() {
 }
 
 bool SettingsStoreSelfTestJson() {
+  // Existing combo-box settings store strings. The slider writes JSON integers.
+  for (int delay = -1; delay <= kMaxAutoHideSeconds; ++delay) {
+    const std::string legacy = "{\"Behavior.AutoHideIdleSeconds\":\"" + std::to_string(delay) + "\"}";
+    std::map<std::wstring, std::wstring> before, after;
+    if (!ParseFlatJsonObject(legacy, &before) ||
+        !ParseFlatJsonObject(WriteFlatJsonObject(before), &after) ||
+        after[L"Behavior.AutoHideIdleSeconds"] != std::to_wstring(delay)) {
+      LUX_LOGE(L"JSON self-test: auto-hide delay %d failed", delay);
+      return false;
+    }
+  }
   std::map<std::wstring, std::wstring> sample;
   sample[L"Modules.MediaExpandBlocklist"] = L"C:\\Music\\\"Weird\"\\path\nline";
   sample[L"Themes.BackdropMaterial"] = L"acrylic";

@@ -12,6 +12,8 @@ Win32-застосунок для Windows 10/11. Працює як самост�
 app\build.bat
 ```
 
+Для нового локального випуску запустіть `scripts\build-release.bat`. Він автоматично збільшує останнє число версії та збирає інсталятор і Portable. `app\build.bat` та `scripts\release.bat` зберігають поточний номер.
+
 Версія = `project(DynamicIslandLux VERSION …)` у `CMakeLists.txt`.  
 Пакування/інсталер читають її через `scripts\_version.cmd` (не дублювати вручну).
 
@@ -76,7 +78,7 @@ The expanded player’s Like and Dislike buttons follow the active SMTC source. 
 - **`SetWindowCompositionAttribute` (WCA)** — недокументований API. На майбутніх збірках Win11 accent може зникнути без попередження. Fallback = backdrop `none`, не crash (Warn у лозі).
 - **LL-хук** `WH_MOUSE_LL` (mouse-wake) може блокуватись антивірусом/EDR. Caps/Num читаються через `GetAsyncKeyState` без `WH_KEYBOARD_LL`. Quick Lookup / Hide-Show = `RegisterHotKey` (`MOD_NOREPEAT`).
 - **Autostart** (`HKCU\…\Run` + `StartupApproved\Run`) — Group Policy може зробити toggle no-op. Disable у Task Manager зберігається. Інсталятор пише `--enable-autostart`; перший запуск без `settings.json` приймає вже існуючий Run. `StalePath` переписує шлях на поточний exe. Uninstall завжди видаляє обидва значення; папки `%AppData%\DynamicIslandLux\` / `%LocalAppData%\DynamicIslandLux\` чистяться лише якщо користувач позначив wipe (або `/DELETEUSERDATA=1`).
-- **`Local\` mutex** — per-session; у RDP з кількома сесіями кожна має свій екземпляр (свідомо). GitHub may rename spaced downloads to `Dynamic.Island.Lux.exe`; that process still uses the same mutex, so `app\build.bat` closes it before smoke (intentional).
+- **`Local\` mutex** — per-session; у RDP з кількома сесіями кожна має свій екземпляр (свідомо). Самоперевірки мають окремий mutex, тому встановлений острів можна залишити запущеним. Перед збиранням закрийте копію з `build\Release`.
 - **Dual-monitor / dual-install** — automated release pass does not cover dual-monitor soak or a live 1.2.0→current dual-install update; verify manually when needed.
 - **Мінімальна ОС:** Win10 **1809+** (SMTC + WCA); Win11 для acrylic backdrop.
 - **Runtime:** Release links `/MT` — no Visual C++ redistributable required for portable or installed builds.
@@ -120,9 +122,9 @@ scripts\release.bat
 1. `app\build.bat` — Release + smoke (exit ≠ 0 → стоп)
 2. Cold-start чекліст вище (corrupt JSON обовʼязково)
 3. `scripts\make-release-assets.bat` — копіює **той самий** `.exe`, SHA256, VERSIONINFO≠`@PROJECT_VERSION@` (exit ≠ 0 → стоп)
-4. `git tag -a v1.2.4 -m "Dynamic Island Lux v1.2.4"` на **поточний** `HEAD` після зеленого build (версію беріть з `CMakeLists.txt` / `_version.cmd`)
+4. Після перевірки скористайтеся командою створення тега, яку виводить `scripts\release.bat`.
 
-Assets: `dist\v1.2.4\` (папка = `scripts\_version.cmd`).
+Готові файли розташовані в `dist\v<версія>`.
 
 ## Архітектурні інваріанти
 
