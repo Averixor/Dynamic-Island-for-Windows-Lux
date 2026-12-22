@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Averixor and contributors.
+// See LICENSE, LICENSE-MIT and NOTICE in the repository root.
+
 #pragma once
 
 #include "settings_schema.h"
@@ -149,6 +153,10 @@ inline const wchar_t* TrayShow(Lang lang) {
 
 inline const wchar_t* TrayReload(Lang lang) {
   return Pick(lang, L"Restart", L"Перезапуск", L"Перезапуск");
+}
+
+inline const wchar_t* TrayLicense(Lang lang) {
+  return Pick(lang, L"License and source", L"Ліцензія та вихідний код", L"Лицензия и исходный код");
 }
 
 inline const wchar_t* TrayExit(Lang lang) {

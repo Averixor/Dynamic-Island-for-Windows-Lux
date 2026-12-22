@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Averixor and contributors.
+// See LICENSE, LICENSE-MIT and NOTICE in the repository root.
+
 #pragma once
 
 // Makes Win32 popup menus (TrackPopupMenu) follow the island theme's

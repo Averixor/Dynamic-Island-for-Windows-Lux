@@ -1,9 +1,11 @@
 # Dynamic Island for Windows Lux — v1.2.5
 
-- **Date:** 2026-12-14
+- **Date:** 2026-12-22
 
 ## Highlights since v1.2.4
 
+- Adopted GPL-3.0-only for the combined project, retained previously granted MIT permissions and restored upstream attribution.
+- Added license and source access to the tray menu, embedded the license notices in the executable and included them in the installer and release assets.
 - Updated settings cards, navigation, live search and theme color controls.
 - Adjusted idle visibility settings and expanded island positioning.
 - Added automatic patch numbering for local release builds.
@@ -45,8 +47,9 @@ All of the following are produced by `scripts\release.bat` / `scripts\make-relea
 
 - `DynamicIslandLux-<version>.exe` — installer (Inno, per-user, no admin; same AppId / `UsePreviousAppDir=yes` for in-place update)
 - `DynamicIslandLux-Portable-<version>.exe` — portable Release x64 (`/MT`), run without installing; no VC++ redist
-- `LICENSE` — MIT
-- `NOTICE` — short copyright notice
+- `LICENSE` — GNU GPL version 3 only
+- `LICENSE-MIT` — MIT conditions and copyright notices for existing MIT material
+- `NOTICE` — copyright, upstream attribution and corresponding source information
 - `INSTALL.txt`
 - `RELEASE_NOTES.md` — this file
 - `SHA256SUMS.txt` — `sha256sum -c` compatible (`<64-hex><two spaces><filename>` per line for the two binaries)

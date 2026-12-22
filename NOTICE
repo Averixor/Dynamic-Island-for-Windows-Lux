@@ -2,4 +2,28 @@ Dynamic Island for Windows Lux
 
 Copyright (c) 2026 Averixor
 
-Licensed under the MIT License. See LICENSE for the full text.
+This release is licensed as a whole under the GNU General Public License,
+version 3 only (GPL-3.0-only). See LICENSE for the complete terms.
+
+Maintained and developed as a standalone Windows application by Averixor.
+Modified from the original work since 2026-11-01; licensing updated 2026-12-22.
+
+Based on Dynamic Island for Windows by Himanshu (devcode90) and contributors.
+Copyright (c) 2026 devcode90
+https://github.com/devcode90/Dynamic-Island-for-Windows
+
+Upstream material and previously MIT-licensed contributions retain their
+MIT permissions. See LICENSE-MIT for those terms and copyright notices.
+Previously distributed MIT versions remain available under their original
+license. The GPL applies to the combined work in this release.
+
+Retain the applicable license and copyright notices in redistributed copies.
+When distributing this release or a modified version, provide corresponding
+source under GPL-3.0-only as required by GPLv3. Source for official binary
+releases, including build scripts, is available without charge at
+https://github.com/Averixor/Dynamic-Island-for-Windows-Lux/releases
+
+This software is provided without warranty to the extent permitted by law.
+Averixor's name and branding identify the official project. No endorsement
+of third-party distributions is implied. Third-party names and marks belong
+to their respective owners.

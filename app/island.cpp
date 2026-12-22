@@ -1,4 +1,9 @@
 // Dynamic Island Lux — Win32 application implementation.
+// Copyright (c) 2026 devcode90 and Averixor.
+// Based on Dynamic Island for Windows by Himanshu (devcode90).
+// Modified by Averixor since 2026-11-01; licensing updated 2026-12-22.
+// SPDX-License-Identifier: GPL-3.0-only
+// See LICENSE, LICENSE-MIT and NOTICE in the repository root.
 // Settings and lifecycle are owned by the app process.
 
 #ifndef WIN32_LEAN_AND_MEAN

@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Averixor and contributors.
+// See LICENSE, LICENSE-MIT and NOTICE in the repository root.
+
 #include "main.h"
 
 #include "autostart.h"
@@ -223,6 +227,23 @@ LRESULT CALLBACK HostWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
     case IDM_TRAY_RELOAD:
       PostMessageW(hwnd, WM_APP_RELOAD, 0, 0);
       break;
+    case IDM_TRAY_LICENSE: {
+      const auto lang = SettingsUiLoc::ResolveLang();
+      const std::wstring text = std::wstring(L"Dynamic Island for Windows Lux ") + LUX_APP_VERSION_STRING +
+          L"\nCopyright (c) 2026 Averixor\nPortions copyright (c) 2026 devcode90\n\n" +
+          SettingsUiLoc::Pick(lang,
+              L"Licensed under GNU GPL version 3 only. You may redistribute the software under the license terms. "
+              L"There is no warranty to the extent permitted by law.\n\nOpen the release page for licenses and corresponding source code?",
+              L"Ліцензія GNU GPL версії 3. Ви можете поширювати програму на умовах ліцензії. "
+              L"Гарантії відсутні в межах, дозволених законом.\n\nВідкрити сторінку випуску з ліцензіями та вихідним кодом?",
+              L"Лицензия GNU GPL версии 3. Вы можете распространять программу на условиях лицензии. "
+              L"Гарантии отсутствуют в пределах, допускаемых законом.\n\nОткрыть страницу выпуска с лицензиями и исходным кодом?");
+      if (MessageBoxW(hwnd, text.c_str(), SettingsUiLoc::TrayLicense(lang), MB_YESNO | MB_ICONINFORMATION) == IDYES) {
+        const std::wstring url = L"https://github.com/Averixor/Dynamic-Island-for-Windows-Lux/releases/tag/v" LUX_APP_VERSION_STRING;
+        ShellExecuteW(hwnd, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+      }
+      break;
+    }
     case IDM_TRAY_EXIT:
       PostMessageW(hwnd, WM_CLOSE, 0, 0);
       break;
@@ -492,6 +513,7 @@ void ShowTrayMenu(AppState& app, POINT screenPt) {
   AppendMenuW(menu, MF_STRING, IDM_TRAY_SHOW, SettingsUiLoc::TrayShow(lang));
   AppendMenuW(menu, MF_STRING, IDM_TRAY_RELOAD, SettingsUiLoc::TrayReload(lang));
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, IDM_TRAY_LICENSE, SettingsUiLoc::TrayLicense(lang));
   AppendMenuW(menu, MF_STRING, IDM_TRAY_EXIT, SettingsUiLoc::TrayExit(lang));
   // WS_EX_NOACTIVATE blocks the foreground trick, so the menu would stay open on an outside click.
   const LONG_PTR previousEx = GetWindowLongPtrW(app.hostHwnd, GWL_EXSTYLE);

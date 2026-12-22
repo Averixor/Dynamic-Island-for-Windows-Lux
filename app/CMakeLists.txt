@@ -13,6 +13,10 @@ set(LUX_RESOURCE_H "${CMAKE_CURRENT_SOURCE_DIR}/resource.h")
 file(TO_CMAKE_PATH "${LUX_MANIFEST_FILE}" LUX_MANIFEST_FILE)
 file(TO_CMAKE_PATH "${LUX_ICON_FILE}" LUX_ICON_FILE)
 file(TO_CMAKE_PATH "${LUX_RESOURCE_H}" LUX_RESOURCE_H)
+foreach(legal_file IN ITEMS LICENSE LICENSE-MIT NOTICE)
+  configure_file("${CMAKE_CURRENT_SOURCE_DIR}/../${legal_file}"
+                 "${CMAKE_CURRENT_BINARY_DIR}/${legal_file}" COPYONLY)
+endforeach()
 configure_file(
   ${CMAKE_CURRENT_SOURCE_DIR}/DynamicIslandLux.manifest.in
   ${CMAKE_CURRENT_BINARY_DIR}/DynamicIslandLux.manifest

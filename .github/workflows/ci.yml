@@ -36,3 +36,38 @@ jobs:
           node --check extensions/youtube-bridge/background.js
           node --check extensions/youtube-bridge/popup.js
           node -e "for (const name of ['extensions/youtube-bridge/manifest.json','extensions/youtube-bridge/manifest.firefox.json']) { const m = JSON.parse(require('fs').readFileSync(name,'utf8')); if (m.manifest_version !== 3) throw new Error(name + ' is not MV3'); }"
+
+      - name: Verify embedded license notices
+        shell: pwsh
+        run: |
+          python -c "from pathlib import Path; binary = Path('build/Release/Dynamic Island Lux.exe').read_bytes(); missing = [name for name in ('LICENSE', 'LICENSE-MIT', 'NOTICE') if Path(name).read_bytes() not in binary]; assert not missing, f'Missing embedded notices: {missing}'"
+
+      - name: Prepare installer compiler
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          $installed = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if (!$installed) {
+            $installed = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue
+          }
+          if (!$installed) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Package release with licenses
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          $env:LUX_REQUIRE_INSTALLER = '1'
+          $env:LUX_NEW_RELEASE = '1'
+          cmd.exe /d /c scripts\make-release-assets.bat
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload release assets
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: dist/v*/*
+          if-no-files-found: error

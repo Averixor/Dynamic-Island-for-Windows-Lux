@@ -1,11 +1,13 @@
 # Dynamic Island for Windows Lux
 
 [![Latest release](https://img.shields.io/github/v/release/Averixor/Dynamic-Island-for-Windows-Lux)](https://github.com/Averixor/Dynamic-Island-for-Windows-Lux/releases/latest)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 Living pill overlay for Windows 10 / 11, inspired by the iPhone Dynamic Island. A Win32 application with its own settings, tray icon, and autostart.
 
-**Published release:** v1.2.4. Local builds may have a newer version.
-**License:** [MIT](LICENSE)  
+**Published release:** [Latest release](https://github.com/Averixor/Dynamic-Island-for-Windows-Lux/releases/latest). Local builds may have a newer version.
+
+**License:** [GPL-3.0-only](LICENSE)
 **Issues:** [github.com/Averixor/Dynamic-Island-for-Windows-Lux/issues](https://github.com/Averixor/Dynamic-Island-for-Windows-Lux/issues)
 
 ### Names
@@ -17,8 +19,8 @@ Living pill overlay for Windows 10 / 11, inspired by the iPhone Dynamic Island. 
 | Install folder & data root | `%LOCALAPPDATA%\DynamicIslandLux\`, `%AppData%\DynamicIslandLux\` |
 | HKCU Run / StartupApproved value | `DynamicIslandLux` |
 | Installed / built exe | `Dynamic Island Lux.exe` |
-| Installer download | `DynamicIslandLux-1.2.4.exe` |
-| Portable download | `DynamicIslandLux-Portable-1.2.4.exe` |
+| Installer download | `DynamicIslandLux-<version>.exe` |
+| Portable download | `DynamicIslandLux-Portable-<version>.exe` |
 
 ---
 
@@ -26,7 +28,7 @@ Living pill overlay for Windows 10 / 11, inspired by the iPhone Dynamic Island. 
 
 ### Recommended (installer)
 
-1. Download `DynamicIslandLux-1.2.4.exe` from the [latest release](https://github.com/Averixor/Dynamic-Island-for-Windows-Lux/releases/latest).
+1. Download `DynamicIslandLux-<version>.exe` from the [latest release](https://github.com/Averixor/Dynamic-Island-for-Windows-Lux/releases/latest).
 2. Run the wizard (per-user install to `%LOCALAPPDATA%\DynamicIslandLux\`, no admin).
 3. Optional: enable **Start with Windows** in the wizard or later in Settings.
 4. Tray icon appears — right-click for **Settings…** / **Show island**.
@@ -35,7 +37,7 @@ To update an existing install, run a newer installer exe — the wizard detects 
 
 ### Portable
 
-1. Download `DynamicIslandLux-Portable-1.2.4.exe` from the release.
+1. Download `DynamicIslandLux-Portable-<version>.exe` and the `LICENSE`, `LICENSE-MIT` and `NOTICE` files from the release.
 2. Put it somewhere permanent (for example `%LOCALAPPDATA%\DynamicIslandLux\`).
 3. Run it. Optional: enable autostart in Settings.
 
@@ -160,4 +162,17 @@ The island implementation is in `app/island.cpp` and is compiled into `Dynamic I
 
 ## License
 
-[MIT](LICENSE) — Copyright (c) 2026 Averixor
+Copyright (c) 2026 Averixor and contributors. The standalone Lux application
+and companion extension are distributed under [GNU GPL version 3 only](LICENSE).
+You may use, study, modify and redistribute the project under its terms.
+Distribution of the GPL-covered software or modified versions requires
+corresponding source code and preservation of applicable license notices.
+
+The project is based on [Dynamic Island for Windows](https://github.com/devcode90/Dynamic-Island-for-Windows)
+by Himanshu (devcode90) and contributors. Their MIT permissions and the permissions
+of earlier MIT-licensed releases continue to apply. See [LICENSE-MIT](LICENSE-MIT)
+and [NOTICE](NOTICE).
+
+The source archive attached to the matching [release](https://github.com/Averixor/Dynamic-Island-for-Windows-Lux/releases)
+contains the corresponding source and build scripts for official binaries.
+The software is provided without warranty as described in the license.

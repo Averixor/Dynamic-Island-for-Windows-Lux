@@ -42,4 +42,8 @@ UI / loc tokens live in `dictionaries/lux-ui.txt` (cspell). After adding visible
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+By submitting a contribution, you license your contribution under
+[GNU GPL version 3 only](LICENSE), unless an applicable existing license permits
+its inclusion in the GPL-covered combined work. Submit material you have the
+right to license and retain any required third-party notices.
+See [LICENSE-MIT](LICENSE-MIT) and [NOTICE](NOTICE) for existing MIT material.

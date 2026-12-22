@@ -39,6 +39,13 @@ A blank weather city uses IP geolocation only if you enable “Allow IP-based we
 
 Minimum OS: Windows 10 version 1809 (build 17763)+; Windows 11 recommended for acrylic backdrop.
 
+License and source:
+  Copyright (c) 2026 Averixor; portions copyright (c) 2026 devcode90.
+  GNU GPL version 3 only. See LICENSE, LICENSE-MIT and NOTICE.
+  Corresponding source and build instructions for each official release:
+  https://github.com/Averixor/Dynamic-Island-for-Windows-Lux/releases
+  The tray menu also provides access to license and source information.
+
 Build installer from source:
   app\build.bat
   scripts\make-installer.bat

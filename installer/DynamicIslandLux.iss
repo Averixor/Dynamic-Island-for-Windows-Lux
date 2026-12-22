@@ -8,7 +8,8 @@
 
 #define MyAppName "Dynamic Island for Windows Lux"
 #define MyAppNameShort "Dynamic Island Lux"
-#define MyAppPublisher "Dynamic Island Lux"
+#define MyAppPublisher "Averixor"
+#define MyAppCopyright "Copyright (c) 2026 Averixor; portions (c) 2026 devcode90"
 #define MyAppExeName "Dynamic Island Lux.exe"
 #define MyAppId "{{A7C4E2F1-9B8D-4E6A-9F31-2D5C8B0A1E77}"
 #define MyAppMutex "Local\\DynamicIslandLux"
@@ -20,7 +21,7 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-AppCopyright=MIT License
+AppCopyright={#MyAppCopyright}
 DefaultDirName={localappdata}\DynamicIslandLux
 DefaultGroupName={#MyAppNameShort}
 DisableDirPage=auto
@@ -47,7 +48,7 @@ RestartApplications=no
 AllowNoIcons=yes
 VersionInfoVersion={#MyAppVersion}.0
 VersionInfoCompany={#MyAppPublisher}
-VersionInfoCopyright=MIT License
+VersionInfoCopyright={#MyAppCopyright}
 VersionInfoDescription={#MyAppName} Setup
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
@@ -107,6 +108,7 @@ Name: "autostart"; Description: "{cm:AutostartTask}"; GroupDescription: "{cm:Aut
 [Files]
 Source: "..\build\Release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE-MIT"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\NOTICE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\INSTALL.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\RELEASE_NOTES.md"; DestDir: "{app}"; Flags: ignoreversion

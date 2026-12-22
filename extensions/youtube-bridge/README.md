@@ -4,6 +4,12 @@ Companion extension for the Like and Dislike buttons on the expanded media playe
 
 Nothing is uploaded. The only network target is the loopback bridge inside Dynamic Island Lux.
 
+## License
+
+Copyright (c) 2026 Averixor and contributors. This extension is licensed under
+[GNU GPL version 3 only](../../LICENSE). Include the license and applicable
+[notices](../../NOTICE) when redistributing the extension.
+
 ## What you need
 
 - Dynamic Island Lux running on Windows, with **YouTube / YouTube Music like bridge** enabled.

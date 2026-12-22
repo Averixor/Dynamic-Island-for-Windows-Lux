@@ -35,6 +35,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0_check-version.ps1" -P
 if errorlevel 1 exit /b 1
 
 REM --- 3. Безопасная очистка выходной директории ---
+set "FILES_TO_COPY=LICENSE LICENSE-MIT NOTICE INSTALL.txt RELEASE_NOTES.md"
+for %%F in (%FILES_TO_COPY%) do (
+    if not exist "%%F" (
+        echo ERROR: Required file %%F not found.
+        echo ERROR: Missing %%F >> "%LOG%"
+        exit /b 1
+    )
+)
 if not defined OUT (
     echo ERROR: OUT is not defined. Aborting to prevent data loss.
     exit /b 1
@@ -54,14 +62,9 @@ if not exist "%OUT%" (
 )
 
 REM --- 4. Копирование файлов с проверкой ---
-set "FILES_TO_COPY=LICENSE NOTICE INSTALL.txt RELEASE_NOTES.md"
 for %%F in (%FILES_TO_COPY%) do (
-    if not exist "%%F" (
-        echo WARNING: Required file %%F not found. Skipping.
-        echo WARNING: Missing %%F >> "%LOG%"
-    ) else (
-        copy /Y "%%F" "%OUT%\%%F" >nul
-    )
+    copy /Y "%%F" "%OUT%\%%F" >nul
+    if errorlevel 1 exit /b 1
 )
 copy /Y "%EXE%" "%OUT%\%PORTABLE%" >nul
 if not exist "%OUT%\%PORTABLE%" (

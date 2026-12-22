@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Averixor and contributors.
+// See LICENSE, LICENSE-MIT and NOTICE in the repository root.
+
 function sendExtension(message) {
   const browserRuntime = globalThis.browser && globalThis.browser.runtime;
   if (browserRuntime && browserRuntime.sendMessage) {

@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Averixor and contributors.
+// See LICENSE, LICENSE-MIT and NOTICE in the repository root.
+
 const DEFAULT_PORT = 18473;
 const BRIDGE_SERVICE = "dynamic-island-lux";
 const REQUEST_TIMEOUT_MS = 2500;
