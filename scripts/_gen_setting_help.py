@@ -80,9 +80,9 @@ HELP = {
         "Слева — скрывать сразу, справа — показывать всегда. Между ними — от 1 до 60 секунд бездействия. Караоке держит остров на экране, пока играет трек. После скрытия на месте острова остаётся метка.",
     ),
     "Behavior.AutoHideStyle": (
-        "What stays on screen after auto-hide: a thin strip, or a strip with a snowflake that sways when the pointer moves over it.",
-        "Що лишається на екрані після автоприховування: тонка смужка або смужка зі сніжинкою, яка хитається від руху курсора.",
-        "Что остаётся на экране после автоскрытия: тонкая полоска или полоска со снежинкой, которая качается от движения курсора.",
+        "What stays after auto-hide: a thin strip, or a seasonal marker for the current date. Winter is a fir branch with snow and a hanging bauble or snowflake that sways. Click the branch or the charm to bring the island back.",
+        "Що лишається після автоприховування: тонка смужка або святкова позначка за датою. Взимку — гілка ялинки зі снігом і іграшкою чи сніжинкою, що хитається. Клік по гілці або іграшці повертає острів.",
+        "Что остаётся после автоскрытия: тонкая полоска или праздничная метка по дате. Зимой — ветка ёлки со снегом и игрушкой или снежинкой, которая качается. Клик по ветке или игрушке возвращает остров.",
     ),
     "Behavior.ExpandMode": (
         "How a visible island expands media or the dashboard: hover, click, or both.",
@@ -90,9 +90,9 @@ HELP = {
         "Как видимый остров раскрывает медиа или дашборд: наведением, кликом или обоими.",
     ),
     "Behavior.UnhideOnHover": (
-        "After auto-hide, bring the island back when the pointer moves over the leftover strip. Not the same as Expand mode.",
-        "Після автоприховування показати острів, коли курсор над залишковою смужкою. Це не те саме, що Розкриття.",
-        "После автоскрытия показать остров, когда курсор над оставшейся полоской. Это не то же, что Раскрытие.",
+        "After auto-hide, bring the island back when the pointer moves over the leftover marker (the thin strip or the seasonal branch and charm). Not the same as Expand mode.",
+        "Після автоприховування показати острів, коли курсор над залишковою позначкою (смужка або святкова гілка з іграшкою). Це не те саме, що Розкриття.",
+        "После автоскрытия показать остров, когда курсор над оставшейся меткой (полоска или праздничная ветка с игрушкой). Это не то же, что Раскрытие.",
     ),
     "Behavior.AllowDragMove": (
         "Drag the island with the mouse to reposition it.",

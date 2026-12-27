@@ -23,7 +23,7 @@
 #include "media_desktop_rate.h"
 
 #ifndef LUX_APP_VERSION_STR
-#error LUX_APP_VERSION_STR must be supplied by CMake project(VERSION)
+#define LUX_APP_VERSION_STR "1.2.7"
 #endif
 
 #include <shlobj.h>

@@ -38,7 +38,7 @@ To update an existing install, run a newer installer exe — the wizard detects 
 ### Portable
 
 1. Download `DynamicIslandLux-Portable-<version>.exe` and the `LICENSE`, `LICENSE-MIT` and `NOTICE` files from the release.
-2. Put it somewhere permanent (for example `%LOCALAPPDATA%\DynamicIslandLux\`).
+2. Put it somewhere permanent that is **not** the installer folder (`%LOCALAPPDATA%\DynamicIslandLux\`). Setup owns that directory. Example: `%USERPROFILE%\Apps\DynamicIslandLux\`.
 3. Run it. Optional: enable autostart in Settings.
 
 More detail: [INSTALL.txt](INSTALL.txt).
@@ -47,7 +47,7 @@ More detail: [INSTALL.txt](INSTALL.txt).
 
 ## What it does
 
-Collapsed pill: clock, date, media glance. Expand on hover or click for tabs and short-lived alerts.
+Collapsed pill: clock, date, media glance. Expand on hover, click, or both (setting **Open on**, default both). After auto-hide, a leftover marker stays at the island’s place: a thin strip (**Standard**) or a date-driven seasonal marker (**Seasonal**, default) — New Year is a fir branch with snow and a hanging bauble that sways. Click the strip, branch, or charm to bring the island back.
 
 | Area | Features |
 | --- | --- |
@@ -56,6 +56,7 @@ Collapsed pill: clock, date, media glance. Expand on hover or click for tabs and
 | **Info** | Weather (wttr.in), calendar, system monitor (CPU / RAM / GPU / net / disk) |
 | **Extras** | File tray, Bluetooth, Do Not Disturb, focus timer, Quick Lookup (dictionary / Wikipedia) |
 | **Look** | Pill / Win11 flyout / notch shapes, theme presets, adaptive theme, DWM blur / acrylic |
+| **Auto-hide** | Idle timer; leftover **Standard** strip or **Seasonal** marker (`Behavior.AutoHideStyle`) |
 
 **Languages:** Ukrainian (default), English, Russian, and more via `General.Language` (settings UI strings are fully localized for En/Uk/Ru; other language codes fall back to English UI).
 
@@ -63,11 +64,12 @@ Collapsed pill: clock, date, media glance. Expand on hover or click for tabs and
 
 ## Controls
 
-- **Hover** expands the island (or click — configurable).
-- **Drag** empty pill area to move; offset is saved.
+- **Hover and/or click** expands the island (setting **Open on**).
+- **Drag** empty pill area to move; offset is saved (when drag-move is enabled).
 - **Right-click** → Hide / Reset position / Exit / Settings.
 - **Tray** → Show / Settings / Exit.
 - **Fullscreen** apps can auto-hide the island (setting).
+- After idle auto-hide, click the leftover strip or seasonal charm (or hover it, if **Show after auto-hide** is on).
 
 Like and Dislike sit on the title row of the expanded player. The same toggle covers three ways to reach the real button, and only the app that owns the current system media session is used:
 

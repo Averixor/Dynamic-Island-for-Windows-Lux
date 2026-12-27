@@ -801,10 +801,10 @@ inline const wchar_t* EnumLabel(Lang lang, const SettingDef& def, size_t index) 
   if (wcscmp(def.key, L"Behavior.AutoHideStyle") == 0) {
     const wchar_t* v = def.enums[index].value;
     if (_wcsicmp(v, L"strip") == 0) {
-      return Pick(lang, L"Strip", L"Смужка", L"Полоска");
+      return Pick(lang, L"Standard", L"Стандартна", L"Стандартная");
     }
-    if (_wcsicmp(v, L"snowflake") == 0) {
-      return Pick(lang, L"Strip with snowflake", L"Смужка зі сніжинкою", L"Полоска со снежинкой");
+    if (_wcsicmp(v, L"seasonal") == 0 || _wcsicmp(v, L"snowflake") == 0) {
+      return Pick(lang, L"Seasonal", L"Святкова", L"Праздничная");
     }
   }
   if (wcscmp(def.key, L"Appearance.ProgressStyle") == 0 ||

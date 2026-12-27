@@ -4618,6 +4618,20 @@ bool SettingsDialogSelfTestImpl() {
                L"Крок гучності") == 0,
         L"wheel step uk");
   {
+    const SettingDef* hideStyle = nullptr;
+    for (const SettingDef& def : kSettingSchema) {
+      if (wcscmp(def.key, L"Behavior.AutoHideStyle") == 0) {
+        hideStyle = &def;
+        break;
+      }
+    }
+    check(hideStyle && hideStyle->enumCount >= 2, L"auto-hide style enum");
+    check(wcscmp(SettingsUiLoc::EnumLabel(SettingsUiLoc::Lang::Uk, *hideStyle, 0), L"Стандартна") == 0,
+          L"hide style standard uk");
+    check(wcscmp(SettingsUiLoc::EnumLabel(SettingsUiLoc::Lang::Uk, *hideStyle, 1), L"Святкова") == 0,
+          L"hide style seasonal uk");
+  }
+  {
     const wchar_t* city = SettingsUiLoc::SettingHelp(SettingsUiLoc::Lang::En, L"Modules.WeatherCity");
     const wchar_t* style = SettingsUiLoc::SettingHelp(SettingsUiLoc::Lang::En, L"Animations.AnimationStyle");
     const wchar_t* language = SettingsUiLoc::SettingHelp(SettingsUiLoc::Lang::En, L"General.Language");

@@ -247,10 +247,49 @@ namespace IdleStripLayout {
 namespace HideRemnantLayout {
     constexpr float kStripWidth = 96.0f;
     constexpr float kStripHeight = 7.0f;
-    constexpr float kThread = 22.0f;
-    constexpr float kFlakeRadius = 9.5f;
-    constexpr float kHang = kThread + kFlakeRadius * 2.0f + 8.0f;
-    constexpr float kSwayPad = 16.0f;
+    constexpr float kBranchWidth = 118.0f;
+    constexpr float kBranchHeight = 16.0f;
+    constexpr float kThread = 26.0f;
+    constexpr float kFlakeRadius = 8.5f;
+    constexpr float kHang = kThread + kFlakeRadius * 2.0f + 16.0f;
+    constexpr float kSwayPad = 22.0f;
+    constexpr float kCharmHitPad = 14.0f;
+}
+enum class SeasonalHideEvent {
+    Winter,
+    NewYear,
+    Valentine,
+    Spring,
+    Summer,
+    Autumn,
+    Halloween,
+};
+SeasonalHideEvent ResolveSeasonalHideEvent(int month, int day) {
+    const int md = month * 100 + day;
+    if (md >= 1215 || md <= 108) {
+        return SeasonalHideEvent::NewYear;
+    }
+    if (md >= 1024 && md <= 1102) {
+        return SeasonalHideEvent::Halloween;
+    }
+    if (md >= 208 && md <= 216) {
+        return SeasonalHideEvent::Valentine;
+    }
+    if (month == 12 || month == 1 || month == 2) {
+        return SeasonalHideEvent::Winter;
+    }
+    if (month >= 3 && month <= 5) {
+        return SeasonalHideEvent::Spring;
+    }
+    if (month >= 6 && month <= 8) {
+        return SeasonalHideEvent::Summer;
+    }
+    return SeasonalHideEvent::Autumn;
+}
+SeasonalHideEvent CurrentSeasonalHideEvent() {
+    SYSTEMTIME local{};
+    GetLocalTime(&local);
+    return ResolveSeasonalHideEvent(static_cast<int>(local.wMonth), static_cast<int>(local.wDay));
 }
 namespace MediaPillLayout {
     constexpr float kBaseWidth = 150.0f;
@@ -392,7 +431,7 @@ enum class ProgressStyle {
 };
 enum class AutoHideStyle {
     Strip,
-    Snowflake,
+    Seasonal,
 };
 enum class ClickThroughModifier {
     Ctrl,
@@ -594,7 +633,7 @@ struct Settings {
     int lyricsCacheMaxMB = 25;
     bool mediaTabLyrics = false;
     int autoHideIdleSeconds = 0;
-    AutoHideStyle autoHideStyle = AutoHideStyle::Strip;
+    AutoHideStyle autoHideStyle = AutoHideStyle::Seasonal;
     bool autoHideFullscreen = true;
     SplitWheelAction splitWheelAction = SplitWheelAction::Off;
     int wheelStep = 2;
@@ -1272,6 +1311,7 @@ std::atomic<bool> g_pinnedExpanded{false};
 std::atomic<int> g_pillOpacityOverride{-1};
 std::atomic<bool> g_capsLockEnabled{true};
 std::atomic<bool> g_unhideOnHoverEnabled{false};
+std::atomic<bool> g_hideRemnantVisible{false};
 std::atomic<LONG> g_dockCacheLeft{0};
 std::atomic<LONG> g_dockCacheTop{0};
 std::atomic<LONG> g_dockCacheRight{0};
@@ -3541,9 +3581,12 @@ void LoadSettings() {
     }
     const std::wstring hideSec = GetStringSettingWithFallback(L"Behavior.AutoHideIdleSeconds", L"Appearance.AutoHideIdleSeconds");
     next.autoHideIdleSeconds = hideSec.empty() ? 0 : ClampAutoHideSeconds(_wtoi(hideSec.c_str()));
-    next.autoHideStyle = EqualsNoCase(GetStringSettingCopy(L"Behavior.AutoHideStyle"), L"snowflake")
-                             ? AutoHideStyle::Snowflake
-                             : AutoHideStyle::Strip;
+    {
+        const std::wstring hideStyle = GetStringSettingCopy(L"Behavior.AutoHideStyle");
+        next.autoHideStyle = (EqualsNoCase(hideStyle, L"seasonal") || EqualsNoCase(hideStyle, L"snowflake"))
+                                 ? AutoHideStyle::Seasonal
+                                 : AutoHideStyle::Strip;
+    }
     next.unhideOnHover = AppSettingGetInt(L"Behavior.UnhideOnHover") != 0;
     next.alwaysOnTop = AppSettingGetInt(L"Behavior.AlwaysOnTop") != 0;
     {
@@ -4609,6 +4652,21 @@ PillClientRect g_pillClientRect;
 PillClientRect g_leftPillClientRect;
 PillClientRect g_rightPillClientRect;
 PillClientRect g_secondaryPillClientRect;
+struct HideCharmHit {
+    float x = 0.0f;
+    float y = 0.0f;
+    float r = 0.0f;
+    bool valid = false;
+    bool Contains(float px, float py) const {
+        if (!valid || r <= 0.0f) {
+            return false;
+        }
+        const float dx = px - x;
+        const float dy = py - y;
+        return dx * dx + dy * dy <= r * r;
+    }
+};
+HideCharmHit g_hideCharmHit;
 inline bool UsesFixedStage(const Settings&) {
     return true;
 }
@@ -14003,14 +14061,15 @@ public:
             const float clipR =
                 (std::min)(radius + 4.0f, 0.5f * static_cast<float>((std::min)(clipW, clipH)));
             const float topR = flushTop ? 0.0f : clipR;
+            const float bottomR = hideSeasonal_ ? 0.0f : clipR;
             clip->SetTopLeftRadiusX(topR);
             clip->SetTopLeftRadiusY(topR);
             clip->SetTopRightRadiusX(topR);
             clip->SetTopRightRadiusY(topR);
-            clip->SetBottomLeftRadiusX(clipR);
-            clip->SetBottomLeftRadiusY(clipR);
-            clip->SetBottomRightRadiusX(clipR);
-            clip->SetBottomRightRadiusY(clipR);
+            clip->SetBottomLeftRadiusX(bottomR);
+            clip->SetBottomLeftRadiusY(bottomR);
+            clip->SetBottomRightRadiusX(bottomR);
+            clip->SetBottomRightRadiusY(bottomR);
             dcompVisual_->SetClip(clip.Get());
         }
         // Skip redundant SetWindowPos — per-frame HWND moves at rest cause DWM flash and
@@ -14110,7 +14169,7 @@ public:
         }
         return false;
     }
-    bool HideSnowflakeBusy() const {
+    bool HideSeasonalBusy() const {
         return flakeBusy_;
     }
     bool Render(const SharedState& state, const Settings& settings, const Activity& primary,
@@ -14204,9 +14263,9 @@ public:
             contentBottom = top;
         }
         hideRemnant_ = hideRemnant && placed.center.present;
-        hideSnowflake_ = hideRemnant_ && settings.autoHideStyle == AutoHideStyle::Snowflake &&
-                         height <= HideRemnantLayout::kStripHeight * settings.sizeScale + 12.0f;
-        if (hideSnowflake_) {
+        hideSeasonal_ = hideRemnant_ && settings.autoHideStyle == AutoHideStyle::Seasonal &&
+                        height <= HideRemnantLayout::kBranchHeight * settings.sizeScale + 12.0f;
+        if (hideSeasonal_) {
             const float hang = HideRemnantLayout::kHang * settings.sizeScale;
             const float sway = HideRemnantLayout::kSwayPad * settings.sizeScale;
             contentLeft -= sway;
@@ -14329,11 +14388,11 @@ public:
                                  placed.messenger.right(), placed.messenger.bottom()),
                      scale, now);
         }
-        if (hideSnowflake_ && placed.center.present) {
-            DrawHideSnowflake(settings,
-                              D2D1::RectF(placed.center.left, placed.center.top, placed.center.right(),
-                                          placed.center.bottom()),
-                              now);
+        if (hideSeasonal_ && placed.center.present) {
+            DrawHideSeasonal(settings,
+                             D2D1::RectF(placed.center.left, placed.center.top, placed.center.right(),
+                                         placed.center.bottom()),
+                             now);
         } else if (!hideRemnant_) {
             flakeBusy_ = false;
             flakeHaveCursor_ = false;
@@ -14405,6 +14464,24 @@ public:
                                       side.bottom() - oy, true};
             };
             g_pillClientRect = publishPill(placed.center);
+            g_hideCharmHit = {};
+            if (hideSeasonal_ && g_pillClientRect.valid) {
+                const float hang = HideRemnantLayout::kHang * settings.sizeScale;
+                const float sway = HideRemnantLayout::kSwayPad * settings.sizeScale;
+                g_pillClientRect.left -= sway;
+                g_pillClientRect.right += sway;
+                if (IsBottomPosition(settings.position)) {
+                    g_pillClientRect.top -= hang;
+                } else {
+                    g_pillClientRect.bottom += hang;
+                }
+                if (flakeHitR_ > 0.0f) {
+                    g_hideCharmHit.x = flakeHitX_ - ox;
+                    g_hideCharmHit.y = flakeHitY_ - oy;
+                    g_hideCharmHit.r = flakeHitR_ + HideRemnantLayout::kCharmHitPad * settings.sizeScale;
+                    g_hideCharmHit.valid = true;
+                }
+            }
             g_leftPillClientRect = publishPill(placed.technical);
             g_rightPillClientRect = publishPill(placed.messenger);
             g_secondaryPillClientRect = g_rightPillClientRect.valid ? g_rightPillClientRect
@@ -14416,6 +14493,7 @@ public:
             g_leftPillClientRect = {};
             g_rightPillClientRect = {};
             g_secondaryPillClientRect = {};
+            g_hideCharmHit = {};
         }
         if (presented) {
             BackdropMaterial syncMat = settings.backdropMaterial;
@@ -15531,8 +15609,11 @@ private:
             ++pillCount_;
         }
         DrawSoftShadow(rect, radius);
-        DrawPillSurface(rect, radius, activity.kind, settings);
-        if (hideRemnant_ && (rect.bottom - rect.top) <= HideRemnantLayout::kStripHeight * settings.sizeScale + 12.0f) {
+        if (!(hideRemnant_ && hideSeasonal_)) {
+            DrawPillSurface(rect, radius, activity.kind, settings);
+        }
+        if (hideRemnant_ &&
+            (rect.bottom - rect.top) <= HideRemnantLayout::kBranchHeight * settings.sizeScale + 12.0f) {
             return;
         }
         if (settings.timerContourProgress && settings.timerEnabled && state.timer.active) {
@@ -15613,7 +15694,7 @@ private:
         activeNotice_ = previousNotice;
         target_->SetTransform(oldTransform);
     }
-    void StepHideSnowflake(const Settings& settings, D2D1_POINT_2F flake, float radius, double now) {
+    void StepHideCharm(const Settings& settings, D2D1_POINT_2F flake, float radius, double now) {
         POINT cursor = {};
         GetCursorPos(&cursor);
         if (hwnd_) {
@@ -15652,31 +15733,13 @@ private:
         flakeHitY_ = flake.y;
         flakeHitR_ = radius;
     }
-    void DrawHideSnowflake(const Settings& settings, D2D1_RECT_F strip, double now) {
-        const float scale = settings.sizeScale;
-        const float cx = (strip.left + strip.right) * 0.5f;
-        const bool hangUp = IsBottomPosition(settings.position);
-        const float attachY = hangUp ? strip.top : strip.bottom;
-        const float thread = HideRemnantLayout::kThread * scale;
-        const float radius = HideRemnantLayout::kFlakeRadius * scale;
-        const float restY = hangUp ? (attachY - thread - radius) : (attachY + thread + radius);
-        D2D1_POINT_2F rest = D2D1::Point2F(cx, restY);
-        StepHideSnowflake(settings, rest, radius, now);
-        const float dir = hangUp ? -1.0f : 1.0f;
-        const float flakeX = cx + std::sin(flakeAngle_) * (thread + radius);
-        const float flakeY = attachY + dir * std::cos(flakeAngle_) * (thread + radius);
-        D2D1_POINT_2F flake = D2D1::Point2F(flakeX, flakeY);
-        flakeHitX_ = flake.x;
-        flakeHitY_ = flake.y;
-        D2D1_COLOR_F threadColor = settings.textSecondaryColor;
-        threadColor.a = 0.72f * settingsOpacity_;
-        D2D1_COLOR_F flakeColor = D2D1::ColorF(0.86f, 0.94f, 1.0f, 0.96f * settingsOpacity_);
-        D2D1_COLOR_F glowColor = D2D1::ColorF(0.62f, 0.84f, 1.0f, 0.28f * settingsOpacity_);
-        if (ID2D1SolidColorBrush* threadBrush = AcquireBrush(threadColor)) {
-            target_->DrawLine(D2D1::Point2F(cx, attachY), flake, threadBrush, 1.15f * scale);
-        }
+    void DrawSeasonalSnowflake(D2D1_POINT_2F center, float radius, float angle, float scale,
+                               float opacity) {
+        D2D1_COLOR_F flakeColor = D2D1::ColorF(0.86f, 0.94f, 1.0f, 0.96f * opacity);
+        D2D1_COLOR_F glowColor = D2D1::ColorF(0.62f, 0.84f, 1.0f, 0.28f * opacity);
         if (ID2D1SolidColorBrush* glowBrush = AcquireBrush(glowColor)) {
-            target_->FillEllipse(D2D1::Ellipse(flake, radius + 3.2f * scale, radius + 3.2f * scale), glowBrush);
+            target_->FillEllipse(D2D1::Ellipse(center, radius + 3.2f * scale, radius + 3.2f * scale),
+                                 glowBrush);
         }
         ID2D1SolidColorBrush* flakeBrush = AcquireBrush(flakeColor);
         if (!flakeBrush) {
@@ -15684,12 +15747,12 @@ private:
         }
         const float stroke = 1.35f * scale;
         for (int arm = 0; arm < 6; ++arm) {
-            const float a = flakeAngle_ + static_cast<float>(arm) * 1.04719755f;
-            const float ex = flake.x + std::cos(a) * radius;
-            const float ey = flake.y + std::sin(a) * radius;
-            target_->DrawLine(flake, D2D1::Point2F(ex, ey), flakeBrush, stroke);
-            const float bx = flake.x + std::cos(a) * radius * 0.58f;
-            const float by = flake.y + std::sin(a) * radius * 0.58f;
+            const float a = angle + static_cast<float>(arm) * 1.04719755f;
+            const float ex = center.x + std::cos(a) * radius;
+            const float ey = center.y + std::sin(a) * radius;
+            target_->DrawLine(center, D2D1::Point2F(ex, ey), flakeBrush, stroke);
+            const float bx = center.x + std::cos(a) * radius * 0.58f;
+            const float by = center.y + std::sin(a) * radius * 0.58f;
             const float branch = radius * 0.38f;
             target_->DrawLine(D2D1::Point2F(bx, by),
                               D2D1::Point2F(bx + std::cos(a + 0.72f) * branch, by + std::sin(a + 0.72f) * branch),
@@ -15698,7 +15761,277 @@ private:
                               D2D1::Point2F(bx + std::cos(a - 0.72f) * branch, by + std::sin(a - 0.72f) * branch),
                               flakeBrush, stroke * 0.85f);
         }
-        target_->FillEllipse(D2D1::Ellipse(flake, 1.7f * scale, 1.7f * scale), flakeBrush);
+        target_->FillEllipse(D2D1::Ellipse(center, 1.7f * scale, 1.7f * scale), flakeBrush);
+    }
+    void DrawSeasonalBauble(D2D1_POINT_2F center, float radius, float scale, float opacity) {
+        const D2D1_COLOR_F glow = D2D1::ColorF(0.85f, 0.18f, 0.22f, 0.30f * opacity);
+        const D2D1_COLOR_F body = D2D1::ColorF(0.78f, 0.12f, 0.16f, 0.96f * opacity);
+        const D2D1_COLOR_F shine = D2D1::ColorF(1.0f, 0.92f, 0.78f, 0.55f * opacity);
+        const D2D1_COLOR_F cap = D2D1::ColorF(0.82f, 0.68f, 0.28f, 0.95f * opacity);
+        if (ID2D1SolidColorBrush* glowBrush = AcquireBrush(glow)) {
+            target_->FillEllipse(D2D1::Ellipse(center, radius + 2.8f * scale, radius + 2.8f * scale),
+                                 glowBrush);
+        }
+        if (ID2D1SolidColorBrush* bodyBrush = AcquireBrush(body)) {
+            target_->FillEllipse(D2D1::Ellipse(center, radius, radius), bodyBrush);
+        }
+        if (ID2D1SolidColorBrush* shineBrush = AcquireBrush(shine)) {
+            target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(center.x - radius * 0.28f, center.y - radius * 0.32f),
+                                               radius * 0.28f, radius * 0.18f),
+                                 shineBrush);
+        }
+        if (ID2D1SolidColorBrush* capBrush = AcquireBrush(cap)) {
+            const D2D1_RECT_F capRect =
+                D2D1::RectF(center.x - 2.2f * scale, center.y - radius - 2.4f * scale,
+                            center.x + 2.2f * scale, center.y - radius + 1.2f * scale);
+            target_->FillRectangle(capRect, capBrush);
+            target_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(center.x, center.y - radius - 3.4f * scale),
+                                               1.7f * scale, 1.7f * scale),
+                                 capBrush, 1.15f * scale);
+        }
+    }
+    void DrawSeasonalHeart(D2D1_POINT_2F center, float radius, float scale, float opacity) {
+        const D2D1_COLOR_F body = D2D1::ColorF(0.86f, 0.18f, 0.32f, 0.95f * opacity);
+        ID2D1SolidColorBrush* brush = AcquireBrush(body);
+        if (!brush) {
+            return;
+        }
+        const float r = radius * 0.46f;
+        target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(center.x - r * 0.72f, center.y - r * 0.15f), r, r),
+                             brush);
+        target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(center.x + r * 0.72f, center.y - r * 0.15f), r, r),
+                             brush);
+        D2D1_POINT_2F tri[3] = {
+            D2D1::Point2F(center.x - radius * 0.92f, center.y),
+            D2D1::Point2F(center.x + radius * 0.92f, center.y),
+            D2D1::Point2F(center.x, center.y + radius * 0.95f),
+        };
+        ID2D1Factory* factory = nullptr;
+        target_->GetFactory(&factory);
+        if (!factory) {
+            return;
+        }
+        ComPtr<ID2D1PathGeometry> path;
+        if (FAILED(factory->CreatePathGeometry(path.GetAddressOf())) || !path) {
+            factory->Release();
+            return;
+        }
+        ComPtr<ID2D1GeometrySink> sink;
+        if (SUCCEEDED(path->Open(sink.GetAddressOf())) && sink) {
+            sink->BeginFigure(tri[0], D2D1_FIGURE_BEGIN_FILLED);
+            sink->AddLine(tri[1]);
+            sink->AddLine(tri[2]);
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink->Close();
+            target_->FillGeometry(path.Get(), brush);
+        }
+        factory->Release();
+        (void)scale;
+    }
+    void DrawSeasonalFlower(D2D1_POINT_2F center, float radius, float scale, float opacity) {
+        const D2D1_COLOR_F petal = D2D1::ColorF(0.95f, 0.62f, 0.78f, 0.92f * opacity);
+        const D2D1_COLOR_F core = D2D1::ColorF(0.96f, 0.82f, 0.22f, 0.95f * opacity);
+        if (ID2D1SolidColorBrush* petalBrush = AcquireBrush(petal)) {
+            for (int i = 0; i < 5; ++i) {
+                const float a = static_cast<float>(i) * 1.25663706f - 1.5707963f;
+                target_->FillEllipse(
+                    D2D1::Ellipse(D2D1::Point2F(center.x + std::cos(a) * radius * 0.48f,
+                                                center.y + std::sin(a) * radius * 0.48f),
+                                  radius * 0.38f, radius * 0.28f),
+                    petalBrush);
+            }
+        }
+        if (ID2D1SolidColorBrush* coreBrush = AcquireBrush(core)) {
+            target_->FillEllipse(D2D1::Ellipse(center, radius * 0.28f, radius * 0.28f), coreBrush);
+        }
+        (void)scale;
+    }
+    void DrawSeasonalSun(D2D1_POINT_2F center, float radius, float scale, float opacity) {
+        const D2D1_COLOR_F body = D2D1::ColorF(0.98f, 0.78f, 0.18f, 0.95f * opacity);
+        ID2D1SolidColorBrush* brush = AcquireBrush(body);
+        if (!brush) {
+            return;
+        }
+        target_->FillEllipse(D2D1::Ellipse(center, radius * 0.55f, radius * 0.55f), brush);
+        const float stroke = 1.4f * scale;
+        for (int i = 0; i < 8; ++i) {
+            const float a = static_cast<float>(i) * 0.78539816f;
+            target_->DrawLine(D2D1::Point2F(center.x + std::cos(a) * radius * 0.68f,
+                                            center.y + std::sin(a) * radius * 0.68f),
+                              D2D1::Point2F(center.x + std::cos(a) * radius,
+                                            center.y + std::sin(a) * radius),
+                              brush, stroke);
+        }
+    }
+    void DrawSeasonalLeaf(D2D1_POINT_2F center, float radius, float scale, float opacity) {
+        const D2D1_COLOR_F body = D2D1::ColorF(0.82f, 0.42f, 0.12f, 0.94f * opacity);
+        ID2D1SolidColorBrush* brush = AcquireBrush(body);
+        if (!brush) {
+            return;
+        }
+        target_->FillEllipse(D2D1::Ellipse(center, radius * 0.55f, radius * 0.85f), brush);
+        D2D1_COLOR_F stem = D2D1::ColorF(0.42f, 0.24f, 0.10f, 0.9f * opacity);
+        if (ID2D1SolidColorBrush* stemBrush = AcquireBrush(stem)) {
+            target_->DrawLine(D2D1::Point2F(center.x, center.y - radius * 0.9f),
+                              D2D1::Point2F(center.x, center.y + radius * 0.9f), stemBrush,
+                              1.15f * scale);
+        }
+    }
+    void DrawSeasonalPumpkin(D2D1_POINT_2F center, float radius, float scale, float opacity) {
+        const D2D1_COLOR_F body = D2D1::ColorF(0.90f, 0.45f, 0.08f, 0.95f * opacity);
+        const D2D1_COLOR_F stem = D2D1::ColorF(0.28f, 0.48f, 0.16f, 0.95f * opacity);
+        if (ID2D1SolidColorBrush* bodyBrush = AcquireBrush(body)) {
+            target_->FillEllipse(D2D1::Ellipse(center, radius * 0.92f, radius * 0.78f), bodyBrush);
+        }
+        if (ID2D1SolidColorBrush* stemBrush = AcquireBrush(stem)) {
+            target_->FillRectangle(D2D1::RectF(center.x - 1.4f * scale, center.y - radius * 0.95f,
+                                               center.x + 1.4f * scale, center.y - radius * 0.52f),
+                                   stemBrush);
+        }
+    }
+    void DrawHideBranch(const Settings& settings, D2D1_RECT_F strip, SeasonalHideEvent event) {
+        const float scale = settings.sizeScale;
+        const float cx = (strip.left + strip.right) * 0.5f;
+        const float cy = (strip.top + strip.bottom) * 0.5f;
+        const float w = strip.right - strip.left;
+        const float h = strip.bottom - strip.top;
+        D2D1_COLOR_F wood;
+        D2D1_COLOR_F needle;
+        D2D1_COLOR_F needleDark;
+        switch (event) {
+        case SeasonalHideEvent::NewYear:
+        case SeasonalHideEvent::Winter:
+            wood = D2D1::ColorF(0.22f, 0.34f, 0.18f, 0.98f * settingsOpacity_);
+            needle = D2D1::ColorF(0.16f, 0.48f, 0.26f, 0.94f * settingsOpacity_);
+            needleDark = D2D1::ColorF(0.10f, 0.34f, 0.18f, 0.90f * settingsOpacity_);
+            break;
+        case SeasonalHideEvent::Valentine:
+            wood = D2D1::ColorF(0.42f, 0.24f, 0.18f, 0.94f * settingsOpacity_);
+            needle = D2D1::ColorF(0.62f, 0.32f, 0.28f, 0.78f * settingsOpacity_);
+            needleDark = D2D1::ColorF(0.46f, 0.18f, 0.18f, 0.72f * settingsOpacity_);
+            break;
+        case SeasonalHideEvent::Spring:
+            wood = D2D1::ColorF(0.34f, 0.52f, 0.22f, 0.94f * settingsOpacity_);
+            needle = D2D1::ColorF(0.92f, 0.62f, 0.74f, 0.86f * settingsOpacity_);
+            needleDark = D2D1::ColorF(0.46f, 0.68f, 0.28f, 0.80f * settingsOpacity_);
+            break;
+        case SeasonalHideEvent::Summer:
+            wood = D2D1::ColorF(0.28f, 0.48f, 0.16f, 0.94f * settingsOpacity_);
+            needle = D2D1::ColorF(0.38f, 0.70f, 0.24f, 0.88f * settingsOpacity_);
+            needleDark = D2D1::ColorF(0.22f, 0.50f, 0.16f, 0.82f * settingsOpacity_);
+            break;
+        case SeasonalHideEvent::Halloween:
+            wood = D2D1::ColorF(0.22f, 0.14f, 0.10f, 0.96f * settingsOpacity_);
+            needle = D2D1::ColorF(0.40f, 0.22f, 0.10f, 0.82f * settingsOpacity_);
+            needleDark = D2D1::ColorF(0.28f, 0.14f, 0.08f, 0.78f * settingsOpacity_);
+            break;
+        case SeasonalHideEvent::Autumn:
+        default:
+            wood = D2D1::ColorF(0.48f, 0.28f, 0.12f, 0.95f * settingsOpacity_);
+            needle = D2D1::ColorF(0.78f, 0.42f, 0.12f, 0.86f * settingsOpacity_);
+            needleDark = D2D1::ColorF(0.56f, 0.26f, 0.08f, 0.80f * settingsOpacity_);
+            break;
+        }
+        const float stemH = h * 0.22f;
+        const D2D1_RECT_F core = D2D1::RectF(strip.left + 3.0f * scale, cy - stemH,
+                                             strip.right - 3.0f * scale, cy + stemH);
+        if (ID2D1SolidColorBrush* woodBrush = AcquireBrush(wood)) {
+            target_->FillRoundedRectangle(D2D1::RoundedRect(core, stemH, stemH), woodBrush);
+        }
+        auto drawNeedles = [&](ID2D1SolidColorBrush* brush, float stroke, float reach, float lean) {
+            const int tufts = 13;
+            for (int i = 0; i < tufts; ++i) {
+                const float t = (static_cast<float>(i) + 0.5f) / static_cast<float>(tufts);
+                const float sag = std::sin(t * 3.14159265f) * h * 0.06f;
+                const float x = strip.left + w * (0.06f + t * 0.88f);
+                const float y = cy + sag;
+                const float drop = reach * (0.72f + 0.28f * std::sin(t * 3.14159265f));
+                target_->DrawLine(D2D1::Point2F(x, y),
+                                  D2D1::Point2F(x - lean * drop, y + drop), brush, stroke);
+                target_->DrawLine(D2D1::Point2F(x, y),
+                                  D2D1::Point2F(x + lean * drop * 0.55f, y + drop * 0.92f), brush,
+                                  stroke * 0.9f);
+                target_->DrawLine(D2D1::Point2F(x, y),
+                                  D2D1::Point2F(x - lean * drop * 0.28f, y + drop * 0.55f), brush,
+                                  stroke * 0.75f);
+            }
+        };
+        if (ID2D1SolidColorBrush* darkBrush = AcquireBrush(needleDark)) {
+            drawNeedles(darkBrush, 1.35f * scale, h * 0.48f, 0.72f);
+        }
+        if (ID2D1SolidColorBrush* needleBrush = AcquireBrush(needle)) {
+            drawNeedles(needleBrush, 1.05f * scale, h * 0.42f, 0.58f);
+        }
+        if (event == SeasonalHideEvent::NewYear || event == SeasonalHideEvent::Winter) {
+            const D2D1_COLOR_F snow = D2D1::ColorF(0.96f, 0.98f, 1.0f, 0.94f * settingsOpacity_);
+            const D2D1_COLOR_F snowShade = D2D1::ColorF(0.82f, 0.88f, 0.96f, 0.55f * settingsOpacity_);
+            if (ID2D1SolidColorBrush* snowBrush = AcquireBrush(snow)) {
+                const float ys = cy - h * 0.18f;
+                const float puffs[][3] = {
+                    {-0.40f, 2.6f, 1.7f}, {-0.26f, 3.2f, 2.0f}, {-0.10f, 3.6f, 2.2f},
+                    {0.04f, 3.3f, 1.9f},  {0.20f, 3.0f, 1.8f},  {0.34f, 2.5f, 1.55f},
+                };
+                for (const auto& puff : puffs) {
+                    target_->FillEllipse(
+                        D2D1::Ellipse(D2D1::Point2F(cx + w * puff[0], ys), puff[1] * scale,
+                                      puff[2] * scale),
+                        snowBrush);
+                }
+            }
+            if (ID2D1SolidColorBrush* shadeBrush = AcquireBrush(snowShade)) {
+                target_->FillEllipse(
+                    D2D1::Ellipse(D2D1::Point2F(cx - w * 0.08f, cy - h * 0.06f), 4.2f * scale,
+                                  1.15f * scale),
+                    shadeBrush);
+            }
+        }
+    }
+    void DrawHideSeasonal(const Settings& settings, D2D1_RECT_F strip, double now) {
+        const SeasonalHideEvent event = CurrentSeasonalHideEvent();
+        DrawHideBranch(settings, strip, event);
+        const float scale = settings.sizeScale;
+        const float cx = (strip.left + strip.right) * 0.5f;
+        const bool hangUp = IsBottomPosition(settings.position);
+        const float attachY = hangUp ? strip.top : strip.bottom;
+        const float thread = HideRemnantLayout::kThread * scale;
+        const float radius = HideRemnantLayout::kFlakeRadius * scale;
+        const float restY = hangUp ? (attachY - thread - radius) : (attachY + thread + radius);
+        StepHideCharm(settings, D2D1::Point2F(cx, restY), radius, now);
+        const float idle = 0.07f * std::sin(static_cast<float>(now * 1.65));
+        const float angle = flakeAngle_ + idle;
+        const float dir = hangUp ? -1.0f : 1.0f;
+        const D2D1_POINT_2F charm = D2D1::Point2F(cx + std::sin(angle) * (thread + radius),
+                                                  attachY + dir * std::cos(angle) * (thread + radius));
+        flakeHitX_ = charm.x;
+        flakeHitY_ = charm.y;
+        D2D1_COLOR_F threadColor = settings.textSecondaryColor;
+        threadColor.a = 0.72f * settingsOpacity_;
+        if (ID2D1SolidColorBrush* threadBrush = AcquireBrush(threadColor)) {
+            target_->DrawLine(D2D1::Point2F(cx, attachY), charm, threadBrush, 1.15f * scale);
+        }
+        switch (event) {
+        case SeasonalHideEvent::NewYear:
+            DrawSeasonalBauble(charm, radius, scale, settingsOpacity_);
+            break;
+        case SeasonalHideEvent::Valentine:
+            DrawSeasonalHeart(charm, radius, scale, settingsOpacity_);
+            break;
+        case SeasonalHideEvent::Spring:
+            DrawSeasonalFlower(charm, radius, scale, settingsOpacity_);
+            break;
+        case SeasonalHideEvent::Summer:
+            DrawSeasonalSun(charm, radius, scale, settingsOpacity_);
+            break;
+        case SeasonalHideEvent::Autumn:
+            DrawSeasonalLeaf(charm, radius, scale, settingsOpacity_);
+            break;
+        case SeasonalHideEvent::Halloween:
+            DrawSeasonalPumpkin(charm, radius, scale, settingsOpacity_);
+            break;
+        case SeasonalHideEvent::Winter:
+            DrawSeasonalSnowflake(charm, radius, angle, scale, settingsOpacity_);
+            break;
+        }
     }
     void DrawSoftShadow(D2D1_RECT_F rect, float radius) {
         if (!frameSettings_.dropShadow || frameSettings_.backdropMaterial != BackdropMaterial::None) {
@@ -22686,7 +23019,7 @@ private:
     double lastUpkeepAt_ = -1e9;
     bool islandHiding_ = false;
     bool hideRemnant_ = false;
-    bool hideSnowflake_ = false;
+    bool hideSeasonal_ = false;
     bool flakeBusy_ = false;
     bool flakeHaveCursor_ = false;
     float flakeAngle_ = 0.0f;
@@ -23824,7 +24157,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         const float px = static_cast<float>(pt.x);
         const float py = static_cast<float>(pt.y);
         if (g_pillClientRect.Contains(px, py) || g_leftPillClientRect.Contains(px, py) ||
-            g_rightPillClientRect.Contains(px, py)) {
+            g_rightPillClientRect.Contains(px, py) || g_hideCharmHit.Contains(px, py)) {
             return HTCLIENT;
         }
         if (g_pillClientRect.valid || g_leftPillClientRect.valid || g_rightPillClientRect.valid) {
@@ -24339,7 +24672,15 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         const bool onRight = !onLeft && (g_rightPillClientRect.Contains(tapX, tapY) ||
                                          (inflatedHit(g_rightPillClientRect, tapX, tapY) &&
                                           !g_pillClientRect.Contains(tapX, tapY)));
-        const bool onPrimaryPill = g_pillClientRect.Contains(tapX, tapY) && !onLeft && !onRight;
+        const bool onPrimaryPill = (g_pillClientRect.Contains(tapX, tapY) ||
+                                    g_hideCharmHit.Contains(tapX, tapY)) &&
+                                   !onLeft && !onRight;
+        if (g_hideRemnantVisible.load(std::memory_order_relaxed) && onPrimaryPill) {
+            if (!g_clickExpanded.exchange(true)) {
+                g_layoutDirty = true;
+            }
+            return 0;
+        }
         if (PrivacyDotsHitTest(xPos, yPos)) {
             OpenPrivacySettingsForActiveDevice();
             return 0;
@@ -24955,8 +25296,16 @@ DWORD WINAPI RenderThreadProc(void*) {
     SpringValue heightSpring;
     SpringValue nudgeSpring;
     SpringValue volumeBarSpring;
-    widthSpring.Reset((frame.autoHideIdleSeconds == -1 ? HideRemnantLayout::kStripWidth : 120.0f) * frame.sizeScale);
-    heightSpring.Reset((frame.autoHideIdleSeconds == -1 ? HideRemnantLayout::kStripHeight : IdleStripLayout::kHeight) * frame.sizeScale);
+    const bool startRemnant = frame.autoHideIdleSeconds == -1;
+    const bool startSeasonal = frame.autoHideStyle == AutoHideStyle::Seasonal;
+    widthSpring.Reset((startRemnant ? (startSeasonal ? HideRemnantLayout::kBranchWidth
+                                                     : HideRemnantLayout::kStripWidth)
+                                    : 120.0f) *
+                      frame.sizeScale);
+    heightSpring.Reset((startRemnant ? (startSeasonal ? HideRemnantLayout::kBranchHeight
+                                                      : HideRemnantLayout::kStripHeight)
+                                     : IdleStripLayout::kHeight) *
+                       frame.sizeScale);
     nudgeSpring.Reset(0.0f);
     IslandKind previousPrimary = IslandKind::Idle;
     auto previousFrame = std::chrono::steady_clock::now();
@@ -25221,7 +25570,7 @@ DWORD WINAPI RenderThreadProc(void*) {
                            cy >= r.top - pad && cy <= r.bottom + pad;
                 };
                 hover = hit(g_pillClientRect) || hit(g_leftPillClientRect) ||
-                        hit(g_rightPillClientRect);
+                         hit(g_rightPillClientRect) || g_hideCharmHit.Contains(cx, cy);
                 float l = 0.0f;
                 float t = 0.0f;
                 float r = 0.0f;
@@ -25503,14 +25852,20 @@ DWORD WINAPI RenderThreadProc(void*) {
         const bool hideToRemnant = isHidden && !fullscreenSuppressed && !privacyActive && !pinned &&
                                    !isHoverExpanded && !isTransientAlert;
         hideRemnantLatched = hideToRemnant;
+        g_hideRemnantVisible.store(hideToRemnant, std::memory_order_relaxed);
         if (hideFully) {
             primary.width = 0.0f;
             primary.height = 0.0f;
             leftPill.reset();
             rightPill.reset();
         } else if (hideToRemnant) {
-            primary.width = HideRemnantLayout::kStripWidth * sizeScale;
-            primary.height = HideRemnantLayout::kStripHeight * sizeScale;
+            if (frame.autoHideStyle == AutoHideStyle::Seasonal) {
+                primary.width = HideRemnantLayout::kBranchWidth * sizeScale;
+                primary.height = HideRemnantLayout::kBranchHeight * sizeScale;
+            } else {
+                primary.width = HideRemnantLayout::kStripWidth * sizeScale;
+                primary.height = HideRemnantLayout::kStripHeight * sizeScale;
+            }
             leftPill.reset();
             rightPill.reset();
         }
@@ -25672,22 +26027,22 @@ DWORD WINAPI RenderThreadProc(void*) {
                    kind == IslandKind::DoNotDisturb;
         };
         const bool countdownBarsOn = frame.statusCountdownProgress;
-        const bool snowflakeRemnant =
-            hideRemnantLatched && frame.autoHideStyle == AutoHideStyle::Snowflake;
+        const bool seasonalRemnant =
+            hideRemnantLatched && frame.autoHideStyle == AutoHideStyle::Seasonal;
         const bool continuousAnimation =
-            mediaAnimating || renderer.HideSnowflakeBusy() ||
+            mediaAnimating || renderer.HideSeasonalBusy() || seasonalRemnant ||
             (leftPill && (isTransientPill(leftPill->kind) ||
                           (countdownBarsOn && hasCountdownBar(leftPill->kind)))) ||
             (rightPill && isTransientPill(rightPill->kind));
-        if (snowflakeRemnant) {
-            static POINT s_lastSnowflakeCursor = {};
+        if (seasonalRemnant) {
+            static POINT s_lastSeasonalCursor = {};
             POINT snowCursor = {};
             GetCursorPos(&snowCursor);
-            if (snowCursor.x != s_lastSnowflakeCursor.x || snowCursor.y != s_lastSnowflakeCursor.y ||
-                renderer.HideSnowflakeBusy()) {
+            if (snowCursor.x != s_lastSeasonalCursor.x || snowCursor.y != s_lastSeasonalCursor.y ||
+                renderer.HideSeasonalBusy()) {
                 needsRender = true;
             }
-            s_lastSnowflakeCursor = snowCursor;
+            s_lastSeasonalCursor = snowCursor;
         }
         if (continuousAnimation) {
             needsRender = true;
@@ -25855,8 +26210,8 @@ DWORD WINAPI RenderThreadProc(void*) {
             // The transparent part of the dock does not receive WM_MOUSELEAVE.
             const bool overGap = dockHover || (holdExpansion && !hover);
             DWORD waitMs = overGap ? std::min<DWORD>(80, tune.idleWaitMs) : tune.idleWaitMs;
-            if (hideRemnantLatched && frame.autoHideStyle == AutoHideStyle::Snowflake) {
-                waitMs = std::min<DWORD>(waitMs, renderer.HideSnowflakeBusy() ? 16 : 50);
+            if (hideRemnantLatched && frame.autoHideStyle == AutoHideStyle::Seasonal) {
+                waitMs = std::min<DWORD>(waitMs, renderer.HideSeasonalBusy() ? 16 : 50);
             }
             const double deadline = idle.NextHide(frame.autoHideIdleSeconds, showUntil);
             if (!isHidden && deadline > 0.0) {
@@ -26157,6 +26512,17 @@ bool IslandZoneSelfTest(const wchar_t** failure) {
             if (failure) *failure = L"expanded Y hover stability";
             return false;
         }
+    }
+    if (ResolveSeasonalHideEvent(12, 31) != SeasonalHideEvent::NewYear ||
+        ResolveSeasonalHideEvent(1, 1) != SeasonalHideEvent::NewYear ||
+        ResolveSeasonalHideEvent(1, 20) != SeasonalHideEvent::Winter ||
+        ResolveSeasonalHideEvent(2, 14) != SeasonalHideEvent::Valentine ||
+        ResolveSeasonalHideEvent(4, 10) != SeasonalHideEvent::Spring ||
+        ResolveSeasonalHideEvent(7, 1) != SeasonalHideEvent::Summer ||
+        ResolveSeasonalHideEvent(10, 31) != SeasonalHideEvent::Halloween ||
+        ResolveSeasonalHideEvent(11, 10) != SeasonalHideEvent::Autumn) {
+        if (failure) *failure = L"seasonal hide event calendar";
+        return false;
     }
     return IslandZones::RunSelfTest(failure);
 }

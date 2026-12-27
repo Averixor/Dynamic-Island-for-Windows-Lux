@@ -30,7 +30,9 @@ Smoke flags and exit codes: [app/README.md](app/README.md).
 
 ## Version & resources
 
-- App version: `project(DynamicIslandLux VERSION …)` in `app/CMakeLists.txt` only. Packaging/installer read it via `scripts/_version.cmd`.
+- App version: `project(DynamicIslandLux VERSION …)` in `app/CMakeLists.txt` is the source of truth. Packaging/installer read it via `scripts/_version.cmd`.
+- Real MSVC builds always pass `-DLUX_APP_VERSION_STR` from CMake. clangd has no compile_commands from the VS generator, so `app/settings_schema.h`, `app/media_desktop_rate.cpp`, `app/lux_clangd_defs.h`, `.clangd`, `compile_flags.txt`, and `.vscode/c_cpp_properties.json` keep a matching fallback literal. `scripts/_check-version-sync.ps1` fails if those drift. `scripts\build-release.bat` only bumps CMake + the `RELEASE_NOTES.md` heading/date — update the fallbacks and `app/README.md` yourself before commit.
+- GitHub tag/release for a new version is `v` + CMake VERSION. `scripts\release.bat` builds the **already committed** version (does not increment).
 - Do not hand-edit `version.gen.rc` / `resources.gen.rc`. The manifest embedded in the exe is generated from `DynamicIslandLux.manifest.in` (there is no checked-in manifest). Edit the `*.in` templates (`version.rc.in`, `resources.rc.in`, `DynamicIslandLux.manifest.in`) and `app.ico`.
 
 ## Spellcheck

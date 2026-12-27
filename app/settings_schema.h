@@ -6,8 +6,10 @@
 
 #include <cstddef>
 
+// CMake always overrides this with project(VERSION). The literal is only for
+// clangd / IDEs that parse the header without the build flag.
 #ifndef LUX_APP_VERSION_STR
-#error LUX_APP_VERSION_STR must be supplied by CMake project(VERSION)
+#define LUX_APP_VERSION_STR "1.2.7"
 #endif
 #define LUX_WIDEN_HELPER(x) L##x
 #define LUX_WIDEN(x) LUX_WIDEN_HELPER(x)
@@ -126,8 +128,8 @@ inline constexpr SettingEnumOption kProgressStyleEnums[] = {
 };
 
 inline constexpr SettingEnumOption kAutoHideStyleEnums[] = {
-    {L"strip", L"Strip"},
-    {L"snowflake", L"Snowflake"},
+    {L"strip", L"Standard"},
+    {L"seasonal", L"Seasonal"},
 };
 
 inline constexpr SettingEnumOption kAnimationStyleEnums[] = {
@@ -256,7 +258,7 @@ inline constexpr SettingDef kSettingSchema[] = {
     {L"Behavior.AlwaysOnTop", SettingType::Bool, SettingGroup::Behavior, L"1", 0, 1, nullptr, 0},
     {L"Behavior.AutoHideIdleSeconds", SettingType::Int, SettingGroup::Behavior, L"0", -1,
      kMaxAutoHideSeconds, nullptr, 0},
-    {L"Behavior.AutoHideStyle", SettingType::Enum, SettingGroup::Behavior, L"strip", 0, 0,
+    {L"Behavior.AutoHideStyle", SettingType::Enum, SettingGroup::Behavior, L"seasonal", 0, 0,
      kAutoHideStyleEnums, sizeof(kAutoHideStyleEnums) / sizeof(kAutoHideStyleEnums[0])},
     {L"Behavior.ExpandMode", SettingType::Enum, SettingGroup::Behavior, L"both", 0, 0,
      kExpandModeEnums, sizeof(kExpandModeEnums) / sizeof(kExpandModeEnums[0])},

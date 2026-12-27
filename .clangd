@@ -18,7 +18,12 @@ CompileFlags:
     # MSVC STL uses _NODISCARD; clangd header TUs often miss vcruntime's define.
     - -D_HAS_NODISCARD=1
     - '-D_NODISCARD=[[nodiscard]]'
+    - -DLUX_CLANGD_TU=1
+    - '-DLUX_APP_VERSION_STR="1.2.7"'
+    - -include
+    - lux_clangd_defs.h
     - -Iapp
+    - -Ibuild
   Compiler: clang++
 
 Diagnostics:
@@ -50,7 +55,12 @@ CompileFlags:
     - -D_CRT_SECURE_NO_WARNINGS
     - -D_HAS_NODISCARD=1
     - '-D_NODISCARD=[[nodiscard]]'
+    - -DLUX_CLANGD_TU=1
+    - '-DLUX_APP_VERSION_STR="1.2.7"'
+    - -include
+    - lux_clangd_defs.h
     - -Iapp
+    - -Ibuild
 Diagnostics:
   Suppress: "*"
 
@@ -78,4 +88,9 @@ CompileFlags:
     - -D__cpp_lib_coroutine=201902L
     - -D_HAS_NODISCARD=1
     - '-D_NODISCARD=[[nodiscard]]'
+    - -DLUX_CLANGD_TU=1
+    - '-DLUX_APP_VERSION_STR="1.2.7"'
+    - -include
+    - lux_clangd_defs.h
     - -Iapp
+    - -Ibuild

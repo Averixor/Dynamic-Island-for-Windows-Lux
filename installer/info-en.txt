@@ -3,6 +3,7 @@ Dynamic Island for Windows Lux — install
 • Installs to %LOCALAPPDATA%\DynamicIslandLux\ (no administrator rights)
 • Optional: enable “Start with Windows” on the tasks page or later in Settings
 • After install: tray icon → right-click → Settings… / Show island
+• After auto-hide, a leftover marker stays (thin strip or seasonal fir/bauble — Settings → Hidden marker)
 
 Update: if the app is already installed, Setup removes the old program files and shortcuts, installs this version in the same folder, and keeps your settings.
 

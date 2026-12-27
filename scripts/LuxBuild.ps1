@@ -1,4 +1,6 @@
 # Load in PowerShell with: . .\scripts\LuxBuild.ps1
+# Find cmake.exe (PATH, vswhere, or Program Files), then configure and build Lux.
+
 function Build-Lux {
     param([switch]$Clean, [switch]$Debug)
 
@@ -30,20 +32,25 @@ function Build-Lux {
             throw "Build cache uses a different generator. Remove or rename '$build' before switching Visual Studio versions."
         }
     }
-    if (!$cmake -or !(Test-Path -LiteralPath $cmake)) {
-        $command = Get-Command cmake.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-        $cmake = if ($command) { $command.Source }
+    if (-not $cmake -or -not (Test-Path -LiteralPath $cmake)) {
+        $command = Get-Command cmake.exe -CommandType Application -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($command) {
+            $cmake = $command.Source
+        }
     }
-    if (!$cmake) {
+    if (-not $cmake) {
         $cmake = @($programFiles + (Join-Path $env:LOCALAPPDATA 'Programs')) | ForEach-Object {
             Join-Path $_ 'CMake\bin\cmake.exe'
         } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     }
-    if (!$cmake -and $vswhere) {
+    if (-not $cmake -and $vswhere) {
         $cmake = & $vswhere @vsArgs -find 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe' |
             Select-Object -First 1
     }
-    if (!$cmake -or !(Test-Path -LiteralPath $cmake)) { throw 'CMake not found. Add cmake.exe to PATH.' }
+    if (-not $cmake -or -not (Test-Path -LiteralPath $cmake)) {
+        throw 'CMake not found. Add cmake.exe to PATH.'
+    }
 
     if ($generator -eq 'Visual Studio 18 2026') {
         $cmakeVersion = & $cmake --version | Select-Object -First 1
@@ -62,7 +69,7 @@ function Build-Lux {
     if ($LASTEXITCODE) { throw "$cfg build failed" }
 
     $projectVersion = Select-String -LiteralPath $cache -Pattern '^CMAKE_PROJECT_VERSION:STATIC=(.+)$'
-    if (!$projectVersion) { throw 'Missing CMake project version' }
+    if (-not $projectVersion) { throw 'Missing CMake project version' }
     $exe = Join-Path $build "$cfg\Dynamic Island Lux.exe"
     & "$PSScriptRoot\_check-version.ps1" -Path $exe -Expected $projectVersion.Matches[0].Groups[1].Value
 }

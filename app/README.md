@@ -15,7 +15,8 @@ app\build.bat
 Для нового локального випуску запустіть `scripts\build-release.bat`. Він автоматично збільшує останнє число версії та збирає інсталятор і Portable. `app\build.bat` та `scripts\release.bat` зберігають поточний номер.
 
 Версія = `project(DynamicIslandLux VERSION …)` у `CMakeLists.txt`.  
-Пакування/інсталер читають її через `scripts\_version.cmd` (не дублювати вручну).
+Пакування/інсталер читають її через `scripts\_version.cmd` (не дублювати вручну).  
+clangd без compile_commands від VS-генератора: fallback `LUX_APP_VERSION_STR` у `settings_schema.h`, `media_desktop_rate.cpp`, `lux_clangd_defs.h`, `.clangd`, `compile_flags.txt`, `.vscode/c_cpp_properties.json`. `scripts/_check-version-sync.ps1` тримає їх однаковими. CMake `-D` завжди перекриває збірку.
 
 VERSIONINFO (`FileVersion` / `ProductVersion` / `CompanyName` / `ProductName`) генерується з `project(VERSION …)` через `version.rc.in` → `version.gen.rc`.  
 Маніфест + іконка: `resources.rc.in` → `resources.gen.rc` (`DynamicIslandLux.manifest.in`, `app.ico`). Не компілювати `resources.rc` вручну.
@@ -67,6 +68,8 @@ build\Release\Dynamic Island Lux.exe --log-level=debug
 
 `app.version` у `settings.json` оновлюється **лише якщо змінився** (не перезаписує файл щосесії).
 
+Після idle auto-hide лишається позначка: `Behavior.AutoHideStyle` `strip` (тонка смужка) або `seasonal` (дефолт; дата: New Year 15.12–8.01 ялинка+сніг+іграшка, зима сніжинка, Valentine серце, весна квітка, літо сонце, осінь листок, Halloween гарбуз). Клік по гілці/іграшці або смужці розкриває острів. `snowflake` у JSON переписується на `seasonal`. `Behavior.ExpandMode` дефолт `both`; `Behavior.UnhideOnHover` дефолт увімкнено.
+
 ## Like / Dislike
 
 The expanded player’s Like and Dislike buttons follow the active SMTC source. A browser session uses `extensions/youtube-bridge` on `127.0.0.1` (setting `Modules.MediaLikeBridgePort`, default 18473). YouTube Music desktop apps can use their loopback APIs (Pear Desktop `127.0.0.1:26538`, YTMDesktop Companion Server `127.0.0.1:9863`). Spotify, TIDAL, Deezer, Apple Music, and Chrome/Edge YouTube Music windows are driven with UI Automation on a background thread, with no extra plugin. The master switch stays `Modules.MediaLikeBridge`.
@@ -83,7 +86,7 @@ The expanded player’s Like and Dislike buttons follow the active SMTC source. 
 - **Мінімальна ОС:** Win10 **1809+** (SMTC + WCA); Win11 для acrylic backdrop.
 - **Runtime:** Release links `/MT` — no Visual C++ redistributable required for portable or installed builds.
 
-## Acceptance перед тегом (версія = `project(VERSION)` у `CMakeLists.txt`, зараз **1.2.6**)
+## Acceptance перед тегом (версія = `project(VERSION)` у `CMakeLists.txt`, зараз **1.2.7**)
 
 ### Автоматичні (`app\build.bat`)
 

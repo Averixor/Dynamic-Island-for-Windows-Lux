@@ -95,6 +95,9 @@
   "clangd.onConfigChanged": "restart",
   "clangd.arguments": [
     "--header-insertion=never",
-    "--background-index"
+    "--background-index",
+    "--pch-storage=memory",
+    "--compile-commands-dir=build",
+    "--query-driver=C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/Tools/MSVC/**/cl.exe"
   ]
 }

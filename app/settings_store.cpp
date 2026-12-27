@@ -637,6 +637,13 @@ bool SettingsStoreInit(bool ephemeral) {
       schemaFilled = true;
     }
   }
+  {
+    auto it = g_user.find(L"Behavior.AutoHideStyle");
+    if (it != g_user.end() && _wcsicmp(it->second.c_str(), L"snowflake") == 0) {
+      it->second = L"seasonal";
+      schemaFilled = true;
+    }
+  }
   const std::wstring ver = LUX_APP_VERSION_STRING;
   const bool versionBump = g_user[L"app.version"] != ver;
   if (versionBump) {

@@ -1,23 +1,24 @@
-# Dynamic Island for Windows Lux — v1.2.6
+# Dynamic Island for Windows Lux — v1.2.7
 
 - **Date:** 2026-12-27
 
-## Stabilization since v1.2.5
+## Seasonal leftover marker
 
-- Fixed the single-instance mutex so `ERROR_ALREADY_EXISTS` is captured immediately after `CreateMutexW`.
-- Media-like bridge and desktop-rate workers stop cooperatively (close listen socket / cancel WinHTTP / set stop + event). A hung worker is left running so Start will not overlap; `TerminateThread` is not used.
-- Desktop-rate wake events are signaled under the same lock that closes the event handle. Settings flush to disk on `--quit` / WM_CLOSE / logoff before Uninit, so an installer last-resort `taskkill` does not drop `settings.json`.
-- Idle clock and collapsed media titles no longer reserve space for unused privacy dots; mic/camera stay on the status pill.
-- Left notices keep a 72px minimum when the right status pill is visible.
-- Settings reset refreshes the open dialog language; weather, media-bridge, and calendar child controls follow their parent toggles.
-- Adaptive and auto accent previews follow wallpaper sampling and the island fallback palette.
-- WASAPI mic detection ignores leftover inactive sessions with peak 0, while live capture still lights the indicator.
-- Logging, autostart path compare, overlay paint/resize, loopback listen, token flush, and settings Escape/close handling are more reliable.
-- Size scale and target FPS are clamped on save; Ukrainian volume-step label and settings help text were corrected.
-- Removed leftover .NET template files and the duplicate PowerShell commands text; ignore rules cover those artifacts.
-- Firefox bridge uses an MV3 event page (`background.scripts`, Firefox 109+); Chromium keeps `service_worker` in its own manifest.
-- Installer waits longer for `--quit` (which flushes AppData settings) and only `taskkill`s if the exe is still locked. Leftover cleanup no longer deletes unknown files in the install folder. User data is not under `{app}`.
-- Portable installs should not live in the installer directory.
+- After auto-hide, the island can leave a **seasonal marker** instead of a thin strip (`Behavior.AutoHideStyle`, default **Seasonal** / Святкова / Праздничная). **Standard** keeps the previous thin strip.
+- The marker follows the calendar: New Year (15 Dec–8 Jan) is a fir branch with a snow cap and a hanging bauble; winter is a snowflake; Valentine a heart; spring a flower; summer a sun; autumn a leaf; Halloween a pumpkin.
+- The hanging charm sways on its own and reacts to the pointer. Click the branch or the charm to expand the island again (same as clicking the old strip).
+- Existing `snowflake` values in `settings.json` are rewritten to `seasonal` on load.
+
+## Also in this release
+
+- clangd / IDE parses without CMake `-D` flags: fallback `LUX_APP_VERSION_STR` in `settings_schema.h`, `lux_clangd_defs.h`, and `compile_flags.txt` (CMake `project(VERSION)` still overrides real builds). `scripts/_check-version-sync.ps1` keeps those literals in sync.
+- Help text for auto-hide style and “show after auto-hide” matches the leftover marker (strip or seasonal).
+
+## Stabilization carried from v1.2.6
+
+- Cooperative worker shutdown (no `TerminateThread`); settings flush on `--quit` / WM_CLOSE before a last-resort installer `taskkill`.
+- WASAPI mic ignores leftover inactive sessions; idle clock does not reserve unused privacy-dot space.
+- Firefox bridge is an MV3 event page (`background.scripts`, Firefox 109+).
 
 ## Origin
 
@@ -26,6 +27,7 @@ The island implementation lives in `app/island.cpp` and is compiled into the app
 ## What’s included
 
 - Dynamic island overlay (media, volume, clipboard, battery, weather, calendar, system monitor, Bluetooth, DND, focus timer, lyrics)
+- Seasonal or standard leftover marker after auto-hide
 - Quick Lookup (dictionary / Wikipedia)
 - DWM blur / acrylic backdrop (separate non-layered windows via WCA)
 - File tray (OLE drop + atomic persist; corrupt JSON → `.bad` + defaults)

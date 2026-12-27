@@ -13,10 +13,13 @@ if (!$Expected) {
 
 $checks = @(
     @{ Path = 'app\CMakeLists.txt'; Pattern = 'project\(DynamicIslandLux VERSION ' + [regex]::Escape($Expected) },
-    @{ Path = 'app\settings_schema.h'; Pattern = '#error LUX_APP_VERSION_STR must be supplied by CMake project\(VERSION\)' },
-    @{ Path = 'app\media_desktop_rate.cpp'; Pattern = '#error LUX_APP_VERSION_STR must be supplied by CMake project\(VERSION\)' },
+    @{ Path = 'app\settings_schema.h'; Pattern = '#define LUX_APP_VERSION_STR "' + [regex]::Escape($Expected) + '"' },
+    @{ Path = 'app\media_desktop_rate.cpp'; Pattern = '#define LUX_APP_VERSION_STR "' + [regex]::Escape($Expected) + '"' },
     @{ Path = 'installer\DynamicIslandLux.iss'; Pattern = '#error "MyAppVersion must be supplied by scripts/make-installer.bat"' },
     @{ Path = '.vscode\c_cpp_properties.json'; Pattern = 'LUX_APP_VERSION_STR=\\"' + [regex]::Escape($Expected) + '\\"' },
+    @{ Path = '.clangd'; Pattern = 'LUX_APP_VERSION_STR="' + [regex]::Escape($Expected) + '"' },
+    @{ Path = 'compile_flags.txt'; Pattern = 'LUX_APP_VERSION_STR="' + [regex]::Escape($Expected) + '"' },
+    @{ Path = 'app\lux_clangd_defs.h'; Pattern = '#define LUX_APP_VERSION_STR "' + [regex]::Escape($Expected) + '"' },
     @{ Path = 'app\README.md'; Pattern = [regex]::Escape($Expected) },
     @{ Path = 'RELEASE_NOTES.md'; Pattern = 'v' + [regex]::Escape($Expected) }
 )
@@ -32,7 +35,12 @@ foreach ($check in $checks) {
 }
 
 $staleFiles = @(
-    (Join-Path $root '.vscode\c_cpp_properties.json')
+    (Join-Path $root '.vscode\c_cpp_properties.json'),
+    (Join-Path $root '.clangd'),
+    (Join-Path $root 'compile_flags.txt'),
+    (Join-Path $root 'app\lux_clangd_defs.h'),
+    (Join-Path $root 'app\settings_schema.h'),
+    (Join-Path $root 'app\media_desktop_rate.cpp')
 )
 foreach ($file in $staleFiles) {
     $hits = Select-String -LiteralPath $file -Pattern '1\.2\.\d+' -AllMatches
