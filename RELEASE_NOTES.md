@@ -1,6 +1,11 @@
-# Dynamic Island for Windows Lux — v1.2.9
+# Dynamic Island for Windows Lux — v1.2.10
 
 - **Date:** 2026-12-27
+
+## Karaoke auto-hide
+
+- Media-tab lyrics live in the expanded player and no longer keep the collapsed island visible for the whole track.
+- Auto-hide stays off only while collapsed karaoke lyrics are actually showing on the pill.
 
 ## Seasonal leftover marker
 

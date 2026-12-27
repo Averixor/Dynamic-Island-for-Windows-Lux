@@ -26610,9 +26610,10 @@ DWORD WINAPI RenderThreadProc(void*) {
         if (gameMetricsPresent) {
             isHoverExpanded = false;
         }
-        const bool lyricsSurfaceOn = frame.collapsedLyrics || frame.lyrics || frame.mediaTabLyrics;
-        const bool karaokeHoldsIsland = frame.karaokeLyrics && lyricsSurfaceOn && frame.media &&
-                                        snapshot.media.available && snapshot.media.playing;
+        // Media-tab lyrics live in the expanded player. They must not keep the
+        // collapsed island visible for the whole track.
+        const bool karaokeHoldsIsland =
+            frame.karaokeLyrics && CollapsedLyricsActive(snapshot, frame) && snapshot.media.playing;
         const bool interacting = hover || isHoverExpanded || pinned || isTransientAlert ||
                                  karaokeHoldsIsland ||
                                  g_islandDragging.load(std::memory_order_relaxed) || g_dragPending;
