@@ -1,4 +1,4 @@
-# Dynamic Island for Windows Lux — v1.2.7
+# Dynamic Island for Windows Lux — v1.2.9
 
 - **Date:** 2026-12-27
 
@@ -11,6 +11,12 @@
 
 ## Also in this release
 
+- **Events.NewYear** (default on) draws New Year decor on the island: garland lights, snow on the corners and lower edge, snowflakes, a tree, and a gift. Compact, expanded, and the leftover fir branch all use the same setting.
+- Microphone activity is detected on a background WASAPI/ConsentStore scan. The island no longer blocks the UI thread, and the indicator appears without clicking the island.
+- Capture detection no longer depends on `IAudioMeterInformation::GetPeakValue`, so muted or silent microphones still show and leftover Chrome sessions stay hidden after recording stops.
+- The microphone indicator is a DPI-scaled vector glyph with a short entrance and exit animation.
+- Windows notifications stay on the island until they are closed.
+- The upgrade installer keeps existing desktop shortcuts in place, including OneDrive-redirected desktops, and updates their target without recreating the `.lnk` files.
 - clangd / IDE parses without CMake `-D` flags: fallback `LUX_APP_VERSION_STR` in `settings_schema.h`, `lux_clangd_defs.h`, and `compile_flags.txt` (CMake `project(VERSION)` still overrides real builds). `scripts/_check-version-sync.ps1` keeps those literals in sync.
 - Help text for auto-hide style and “show after auto-hide” matches the leftover marker (strip or seasonal).
 

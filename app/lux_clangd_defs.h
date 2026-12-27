@@ -8,5 +8,5 @@
 #pragma once
 
 #ifndef LUX_APP_VERSION_STR
-#define LUX_APP_VERSION_STR "1.2.7"
+#define LUX_APP_VERSION_STR "1.2.9"
 #endif

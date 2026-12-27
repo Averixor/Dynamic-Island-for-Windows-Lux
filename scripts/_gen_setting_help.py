@@ -327,7 +327,8 @@ EXTRA = {
     "Modules.BluetoothShowBattery": ("Show Bluetooth accessory battery when available.", "Показувати заряд Bluetooth-аксесуара, якщо відомо.", "Показывать заряд Bluetooth-аксессуара, если известно."),
     "Modules.DoNotDisturbIndicator": ("Show Do Not Disturb status on the island.", "Показувати статус «Не турбувати» на острові.", "Показывать статус «Не беспокоить» на острове."),
     "Modules.NotificationRespectDnD": ("Suppress notification toasts while Do Not Disturb is on.", "Не показувати сповіщення, коли увімкнено «Не турбувати».", "Не показывать уведомления, когда включено «Не беспокоить»."),
-    "Modules.Notifications": ("Mirror Windows notifications on the island.", "Дублювати сповіщення Windows на острові.", "Дублировать уведомления Windows на острове."),
+    "Modules.Notifications": ("Show Windows notifications on the island. They stay until you close them.", "Показувати сповіщення Windows на острові. Вони лишаються, поки ви їх не закриєте.", "Показывать уведомления Windows на острове. Они остаются, пока вы их не закроете."),
+    "Events.NewYear": ("Turn on New Year on the expanded island: snow, frost, snowflakes, tinsel, garland, and toys. Off returns the island to the stock look.", "Увімкнути Новий рік на розкритому острові: сніг, іній, сніжинки, мішура, гірлянда й іграшки. Вимкнення повертає стоковий вигляд.", "Включить Новый год на раскрытом острове: снег, иней, снежинки, мишура, гирлянда и игрушки. Выключение возвращает стоковый вид."),
     "Modules.MessengerApps": ("App names treated as messenger notifications (comma-separated).", "Назви месенджерів через кому для правильної класифікації.", "Имена мессенджеров через запятую для классификации."),
     "Modules.TimerModule": ("Focus / pomodoro timer on the island.", "Таймер фокусу / помодоро на острові.", "Таймер фокуса / помодоро на острове."),
     "Modules.TimerContourProgress": ("Draw focus progress on the island contour.", "Малювати прогрес фокусу на контурі острова.", "Рисовать прогресс фокуса на контуре острова."),
@@ -376,6 +377,7 @@ GROUPS = {
     "Behavior": ("Topmost, auto-hide, expand, and click-through.", "Поверх вікон, автоприховування, розкриття.", "Поверх окон, автоскрытие, раскрытие."),
     "Shortcuts": ("Global hotkeys for lookup and hide/show.", "Глобальні гарячі клавіші пошуку та сховати/показати.", "Глобальные горячие клавиши поиска и скрыть/показать."),
     "Modules": ("Feature modules shown on the island.", "Модулі функцій на острові.", "Модули функций на острове."),
+    "Events": ("Seasonal looks on the island.", "Святкові вигляди острова.", "Праздничный вид острова."),
     "Indicators": ("Mic, camera, GPS, and alarm icons on the island.", "Іконки мікрофона, камери, GPS і будильника на острові.", "Иконки микрофона, камеры, GPS и будильника на острове."),
     "Runtime": ("Internal runtime options.", "Службові параметри часу виконання.", "Служебные параметры времени выполнения."),
 }

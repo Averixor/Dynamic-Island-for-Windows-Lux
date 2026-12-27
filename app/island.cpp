@@ -86,6 +86,7 @@
 #include <string_view>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 #include <set>
@@ -128,6 +129,7 @@ constexpr UINT WM_APP_MOUSE_WAKE = WM_APP + 0x446;
 constexpr UINT WM_APP_APPLY_HOTKEY = WM_APP + 0x447;
 constexpr UINT WM_APP_APPLY_BACKDROP = WM_APP + 0x448;
 constexpr UINT WM_APP_RELOAD_SETTINGS = WM_APP + 0x449;
+constexpr UINT WM_APP_PRIVACY = WM_APP + 0x44A;
 constexpr int ID_HIDE_SHOW_HOTKEY = 1;
 constexpr int ID_LOOKUP_HOTKEY = 2;
 constexpr float kRenderPadX = 40.0f;
@@ -286,10 +288,15 @@ SeasonalHideEvent ResolveSeasonalHideEvent(int month, int day) {
     }
     return SeasonalHideEvent::Autumn;
 }
-SeasonalHideEvent CurrentSeasonalHideEvent() {
+SeasonalHideEvent CurrentSeasonalHideEvent(bool newYearEnabled) {
+    if (newYearEnabled) {
+        return SeasonalHideEvent::NewYear;
+    }
     SYSTEMTIME local{};
     GetLocalTime(&local);
-    return ResolveSeasonalHideEvent(static_cast<int>(local.wMonth), static_cast<int>(local.wDay));
+    const SeasonalHideEvent ev =
+        ResolveSeasonalHideEvent(static_cast<int>(local.wMonth), static_cast<int>(local.wDay));
+    return ev == SeasonalHideEvent::NewYear ? SeasonalHideEvent::Winter : ev;
 }
 namespace MediaPillLayout {
     constexpr float kBaseWidth = 150.0f;
@@ -635,6 +642,9 @@ struct Settings {
     int autoHideIdleSeconds = 0;
     AutoHideStyle autoHideStyle = AutoHideStyle::Seasonal;
     bool autoHideFullscreen = true;
+    bool SeasonalRemnantWanted() const {
+        return newYearEnabled;
+    }
     SplitWheelAction splitWheelAction = SplitWheelAction::Off;
     int wheelStep = 2;
     std::wstring appBlacklist;
@@ -666,6 +676,7 @@ struct Settings {
     bool doNotDisturbIndicator = true;
     bool notificationRespectDnD = true;
     bool notifications = true;
+    bool newYearEnabled = true;
     std::wstring messengerApps =
         L"telegram,discord,whatsapp,viber,slack,teams,signal,skype,messenger,mail,outlook,thunderbird";
     bool materialDepth = true;
@@ -788,6 +799,7 @@ struct ProgressSnapshot {
     int percent = 0;
     double raisedAt = 0.0;
 };
+constexpr double kNoticePersistUntil = 1.0e12;
 struct NotificationSnapshot {
     bool active = false;
     std::wstring app;
@@ -803,6 +815,9 @@ struct NotificationSnapshot {
     uint64_t seq = 0;
     bool messenger = false;
 };
+void HoldNotificationUntilClosed(NotificationSnapshot& snapshot) {
+    snapshot.expiresAt = kNoticePersistUntil;
+}
 struct VolumeSnapshot {
     bool active = false;
     int percent = 0;
@@ -1096,6 +1111,10 @@ HANDLE g_weatherThread = nullptr;
 HANDLE g_lyricsThread = nullptr;
 HANDLE g_notificationThread = nullptr;
 HANDLE g_bluetoothThread = nullptr;
+HANDLE g_privacyThread = nullptr;
+HANDLE g_privacyWakeEvent = nullptr;
+HANDLE g_captureScanThread = nullptr;
+HANDLE g_captureScanWakeEvent = nullptr;
 std::atomic<bool> g_running = false;
 std::atomic<bool> g_mediaLikeBridgeRun{false};
 std::atomic<bool> g_lyricsCacheClearRequested{false};
@@ -1242,6 +1261,11 @@ std::atomic<float> g_clipActionL{0.0f};
 std::atomic<float> g_clipActionT{0.0f};
 std::atomic<float> g_clipActionR{0.0f};
 std::atomic<float> g_clipActionB{0.0f};
+std::atomic<bool> g_noticeCloseHitValid{false};
+std::atomic<float> g_noticeCloseL{0.0f};
+std::atomic<float> g_noticeCloseT{0.0f};
+std::atomic<float> g_noticeCloseR{0.0f};
+std::atomic<float> g_noticeCloseB{0.0f};
 // Privacy dots hit + hover label (client-space).
 std::atomic<bool> g_privacyHitValid{false};
 std::atomic<float> g_privacyHitL{0.0f};
@@ -3390,6 +3414,7 @@ void LoadSettings() {
     next.doNotDisturbIndicator = AppSettingGetInt(L"Modules.DoNotDisturbIndicator") != 0;
     next.notificationRespectDnD = AppSettingGetInt(L"Modules.NotificationRespectDnD") != 0;
     next.notifications = AppSettingGetInt(L"Modules.Notifications") != 0;
+    next.newYearEnabled = AppSettingGetInt(L"Events.NewYear") != 0;
     next.messengerApps = GetStringSettingCopy(L"Modules.MessengerApps");
     if (next.messengerApps.empty()) {
         next.messengerApps =
@@ -3814,6 +3839,7 @@ void LoadSettings() {
         next.doNotDisturbIndicator = defaults.doNotDisturbIndicator;
         next.notificationRespectDnD = defaults.notificationRespectDnD;
         next.notifications = defaults.notifications;
+        next.newYearEnabled = defaults.newYearEnabled;
         next.messengerApps = defaults.messengerApps;
         next.fileTrayModule = defaults.fileTrayModule;
         next.materialDepth = defaults.materialDepth;
@@ -5680,6 +5706,7 @@ uint64_t PublishNotification(NotificationSnapshot snapshot) {
     snapshot.active = true;
     snapshot.raisedAt = NowSeconds();
     snapshot.seq = g_noticeSeq.fetch_add(1, std::memory_order_relaxed) + 1;
+    HoldNotificationUntilClosed(snapshot);
     snapshot.messenger =
         IslandZones::ClassifyNotice(snapshot.aumid, snapshot.app, settings.messengerApps) ==
         IslandZones::Lane::Messenger;
@@ -6892,7 +6919,7 @@ DWORD WINAPI NotificationThreadProc(void*) {
                             }
                             NotificationSnapshot snapshot;
                             snapshot.active = true;
-                            snapshot.expiresAt = NowSeconds() + 8.0;
+                            HoldNotificationUntilClosed(snapshot);
                             auto appInfo = userNotification.AppInfo();
                             // AppInfo.Id is the AUMID for toast sources (packaged + many classic).
                             try {
@@ -10106,6 +10133,26 @@ bool ReadRegQword(HKEY key, const wchar_t* name, uint64_t* out) {
     *out = value;
     return true;
 }
+bool NextRegSubkeyName(HKEY key, DWORD index, std::wstring* nameOut) {
+    if (!key || !nameOut) {
+        return false;
+    }
+    DWORD chars = 256;
+    for (;;) {
+        nameOut->assign(chars, L'\0');
+        DWORD nameLen = chars;
+        const LONG rc = RegEnumKeyExW(key, index, nameOut->data(), &nameLen, nullptr, nullptr, nullptr, nullptr);
+        if (rc == ERROR_SUCCESS) {
+            nameOut->resize(nameLen);
+            return true;
+        }
+        if (rc != ERROR_MORE_DATA || chars >= 16384) {
+            nameOut->clear();
+            return false;
+        }
+        chars = (std::min)(chars * 2, 16384UL);
+    }
+}
 bool ConsentStoreEntryInUse(HKEY key) {
     uint64_t stopTime = 0;
     if (!ReadRegQword(key, L"LastUsedTimeStop", &stopTime) || stopTime != 0) {
@@ -10129,21 +10176,19 @@ bool IsDeviceActiveViaRegistry(const wchar_t* capability, std::wstring* outAppNa
     auto CheckSubkeys = [&](HKEY hKeyParent) -> bool {
         constexpr REGSAM kSam = KEY_READ | KEY_WOW64_64KEY;
         DWORD index = 0;
-        wchar_t subKeyName[256];
-        DWORD nameLen = ARRAYSIZE(subKeyName);
-        while (RegEnumKeyExW(hKeyParent, index, subKeyName, &nameLen, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS) {
+        std::wstring subKeyName;
+        while (NextRegSubkeyName(hKeyParent, index, &subKeyName)) {
             HKEY hSub;
-            if (RegOpenKeyExW(hKeyParent, subKeyName, 0, kSam, &hSub) == ERROR_SUCCESS) {
-                if (_wcsicmp(subKeyName, L"NonPackaged") == 0) {
+            if (RegOpenKeyExW(hKeyParent, subKeyName.c_str(), 0, kSam, &hSub) == ERROR_SUCCESS) {
+                if (_wcsicmp(subKeyName.c_str(), L"NonPackaged") == 0) {
                     DWORD npIndex = 0;
-                    wchar_t npSubKeyName[256];
-                    DWORD npNameLen = ARRAYSIZE(npSubKeyName);
-                    while (RegEnumKeyExW(hSub, npIndex, npSubKeyName, &npNameLen, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS) {
+                    std::wstring npSubKeyName;
+                    while (NextRegSubkeyName(hSub, npIndex, &npSubKeyName)) {
                         HKEY hNpSub;
-                        if (RegOpenKeyExW(hSub, npSubKeyName, 0, kSam, &hNpSub) == ERROR_SUCCESS) {
+                        if (RegOpenKeyExW(hSub, npSubKeyName.c_str(), 0, kSam, &hNpSub) == ERROR_SUCCESS) {
                             if (ConsentStoreEntryInUse(hNpSub)) {
                                 if (outAppName && outAppName->empty()) {
-                                    *outAppName = CleanActiveAppName(npSubKeyName);
+                                    *outAppName = CleanActiveAppName(npSubKeyName.c_str());
                                 }
                                 RegCloseKey(hNpSub);
                                 RegCloseKey(hSub);
@@ -10152,12 +10197,11 @@ bool IsDeviceActiveViaRegistry(const wchar_t* capability, std::wstring* outAppNa
                             RegCloseKey(hNpSub);
                         }
                         npIndex++;
-                        npNameLen = ARRAYSIZE(npSubKeyName);
                     }
                 } else {
                     if (ConsentStoreEntryInUse(hSub)) {
                         if (outAppName && outAppName->empty()) {
-                            *outAppName = CleanActiveAppName(subKeyName);
+                            *outAppName = CleanActiveAppName(subKeyName.c_str());
                         }
                         RegCloseKey(hSub);
                         return true;
@@ -10166,7 +10210,6 @@ bool IsDeviceActiveViaRegistry(const wchar_t* capability, std::wstring* outAppNa
                 RegCloseKey(hSub);
             }
             index++;
-            nameLen = ARRAYSIZE(subKeyName);
         }
         return false;
     };
@@ -10183,104 +10226,489 @@ bool IsDeviceActiveViaRegistry(const wchar_t* capability, std::wstring* outAppNa
     }
     return isActive;
 }
-bool IsCaptureSessionActive(std::wstring* outAppName = nullptr) {
-    ComPtr<IMMDeviceEnumerator> enumerator;
-    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                                IID_PPV_ARGS(&enumerator))) ||
-        !enumerator) {
+std::wstring ConsentStoreNonPackagedKey(const std::wstring& imagePath) {
+    std::wstring key = imagePath;
+    for (wchar_t& ch : key) {
+        if (ch == L'\\') {
+            ch = L'#';
+        }
+    }
+    return key;
+}
+bool ConsentStoreSubkeyInUse(HKEY root, const std::wstring& subPath, bool* existsOut) {
+    if (existsOut) {
+        *existsOut = false;
+    }
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(root, subPath.c_str(), 0, KEY_READ | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS) {
         return false;
     }
-    ComPtr<IMMDeviceCollection> devices;
-    if (FAILED(enumerator->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &devices)) || !devices) {
+    if (existsOut) {
+        *existsOut = true;
+    }
+    const bool inUse = ConsentStoreEntryInUse(key);
+    RegCloseKey(key);
+    return inUse;
+}
+bool PackageFamilyNameForPid(DWORD pid, std::wstring* familyOut) {
+    if (!pid || !familyOut) {
         return false;
+    }
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) {
+        return false;
+    }
+    UINT32 length = 0;
+    LONG rc = GetPackageFamilyName(process, &length, nullptr);
+    if (rc != ERROR_INSUFFICIENT_BUFFER || length == 0) {
+        CloseHandle(process);
+        return false;
+    }
+    std::wstring family(length, L'\0');
+    rc = GetPackageFamilyName(process, &length, family.data());
+    CloseHandle(process);
+    if (rc != ERROR_SUCCESS) {
+        return false;
+    }
+    while (!family.empty() && family.back() == L'\0') {
+        family.pop_back();
+    }
+    if (family.empty()) {
+        return false;
+    }
+    *familyOut = std::move(family);
+    return true;
+}
+struct MicConsentState {
+    bool known = false;
+    bool inUse = false;
+};
+struct MicConsentCacheEntry {
+    ULONGLONG tick = 0;
+    MicConsentState state;
+};
+std::unordered_map<DWORD, MicConsentCacheEntry> g_micConsentCache;
+MicConsentState QueryProcessMicConsent(DWORD pid) {
+    MicConsentState state;
+    const ULONGLONG nowTick = GetTickCount64();
+    const auto cached = g_micConsentCache.find(pid);
+    if (cached != g_micConsentCache.end() && nowTick >= cached->second.tick &&
+        (nowTick - cached->second.tick) <= 400) {
+        return cached->second.state;
+    }
+    std::wstring image;
+    if (!ProcessImageNameForPid(pid, &image) || image.empty()) {
+        return state;
+    }
+    const std::wstring micRoot =
+        L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone\\";
+    const std::wstring nonPackaged = micRoot + L"NonPackaged\\" + ConsentStoreNonPackagedKey(image);
+    bool exists = false;
+    if (ConsentStoreSubkeyInUse(HKEY_CURRENT_USER, nonPackaged, &exists) || exists) {
+        state.known = true;
+        state.inUse = state.inUse || ConsentStoreSubkeyInUse(HKEY_CURRENT_USER, nonPackaged, nullptr);
+    }
+    exists = false;
+    if (ConsentStoreSubkeyInUse(HKEY_LOCAL_MACHINE, nonPackaged, &exists) || exists) {
+        state.known = true;
+        state.inUse = state.inUse || ConsentStoreSubkeyInUse(HKEY_LOCAL_MACHINE, nonPackaged, nullptr);
+    }
+    std::wstring family;
+    if (PackageFamilyNameForPid(pid, &family)) {
+        const std::wstring packaged = micRoot + family;
+        exists = false;
+        if (ConsentStoreSubkeyInUse(HKEY_CURRENT_USER, packaged, &exists) || exists) {
+            state.known = true;
+            state.inUse = state.inUse || ConsentStoreSubkeyInUse(HKEY_CURRENT_USER, packaged, nullptr);
+        }
+        exists = false;
+        if (ConsentStoreSubkeyInUse(HKEY_LOCAL_MACHINE, packaged, &exists) || exists) {
+            state.known = true;
+            state.inUse = state.inUse || ConsentStoreSubkeyInUse(HKEY_LOCAL_MACHINE, packaged, nullptr);
+        }
+    }
+    g_micConsentCache[pid] = MicConsentCacheEntry{nowTick, state};
+    if (g_micConsentCache.size() > 64) {
+        for (auto it = g_micConsentCache.begin(); it != g_micConsentCache.end();) {
+            if (nowTick < it->second.tick || nowTick - it->second.tick > 4000) {
+                it = g_micConsentCache.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    return state;
+}
+ComPtr<IMMDeviceEnumerator> g_privacyEnumerator;
+bool g_privacyNotifyRegistered = false;
+void WakePrivacyMonitor() {
+    if (g_privacyWakeEvent) {
+        SetEvent(g_privacyWakeEvent);
+    }
+    if (g_captureScanWakeEvent) {
+        SetEvent(g_captureScanWakeEvent);
+    }
+}
+std::atomic<bool> g_privacyCaptureCacheDirty{true};
+class PrivacyDeviceNotify final : public IMMNotificationClient {
+    LONG refs_ = 1;
+
+public:
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) {
+            return E_POINTER;
+        }
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(IMMNotificationClient)) {
+            *ppv = static_cast<IMMNotificationClient*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return static_cast<ULONG>(InterlockedIncrement(&refs_)); }
+    ULONG STDMETHODCALLTYPE Release() override {
+        return static_cast<ULONG>(InterlockedDecrement(&refs_));
+    }
+    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override {
+        Wake();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override {
+        Wake();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override {
+        Wake();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole, LPCWSTR) override {
+        if (flow == eCapture) {
+            Wake();
+        }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override { return S_OK; }
+
+private:
+    static void Wake() {
+        g_privacyCaptureCacheDirty.store(true, std::memory_order_relaxed);
+        WakePrivacyMonitor();
+    }
+};
+PrivacyDeviceNotify g_privacyDeviceNotify;
+void ResetCaptureSessionTracks();
+void ReleasePrivacyEnumerator() {
+    if (g_privacyNotifyRegistered && g_privacyEnumerator) {
+        g_privacyEnumerator->UnregisterEndpointNotificationCallback(&g_privacyDeviceNotify);
+    }
+    g_privacyNotifyRegistered = false;
+    g_privacyCaptureCacheDirty.store(true, std::memory_order_relaxed);
+    g_privacyEnumerator.Reset();
+    ResetCaptureSessionTracks();
+}
+bool EnsurePrivacyEnumerator() {
+    if (!g_privacyEnumerator) {
+        if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                    IID_PPV_ARGS(&g_privacyEnumerator))) ||
+            !g_privacyEnumerator) {
+            return false;
+        }
+        g_privacyNotifyRegistered = false;
+    }
+    if (!g_privacyNotifyRegistered) {
+        g_privacyNotifyRegistered = SUCCEEDED(
+            g_privacyEnumerator->RegisterEndpointNotificationCallback(&g_privacyDeviceNotify));
+    }
+    return true;
+}
+bool CaptureSessionPidLive(IAudioSessionControl* control, DWORD selfPid, DWORD* pidOut,
+                           AudioSessionState* stateOut) {
+    if (!control || !pidOut || !stateOut) {
+        return false;
+    }
+    AudioSessionState sessionState = AudioSessionStateInactive;
+    if (FAILED(control->GetState(&sessionState)) || sessionState == AudioSessionStateExpired) {
+        return false;
+    }
+    DWORD pid = 0;
+    ComPtr<IAudioSessionControl2> control2;
+    if (FAILED(control->QueryInterface(IID_PPV_ARGS(&control2))) || !control2 ||
+        FAILED(control2->GetProcessId(&pid))) {
+        return false;
+    }
+    if (pid == 0 || pid == selfPid) {
+        return false;
+    }
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    const bool livePid = process != nullptr || GetLastError() == ERROR_ACCESS_DENIED;
+    if (process) {
+        CloseHandle(process);
+    }
+    if (!livePid) {
+        return false;
+    }
+    *pidOut = pid;
+    *stateOut = sessionState;
+    return true;
+}
+void RememberCaptureApp(DWORD pid, std::wstring* outAppName) {
+    if (!outAppName || !outAppName->empty()) {
+        return;
+    }
+    std::wstring image;
+    if (ProcessImageNameForPid(pid, &image) && !image.empty()) {
+        const size_t slash = image.find_last_of(L"\\/");
+        *outAppName = slash == std::wstring::npos ? image : image.substr(slash + 1);
+    }
+}
+struct CaptureInstanceTrack {
+    bool seenActive = false;
+    bool bornAfterReady = false;
+    ULONGLONG firstSeenTick = 0;
+    DWORD pid = 0;
+};
+std::unordered_map<std::wstring, CaptureInstanceTrack> g_captureTracks;
+std::unordered_set<std::wstring> g_captureSeenThisScan;
+bool g_captureMonitorReady = false;
+struct CaptureDeviceCacheEntry {
+    std::wstring id;
+    ComPtr<IAudioSessionManager2> manager;
+};
+std::vector<CaptureDeviceCacheEntry> g_captureDeviceCache;
+void ClearCaptureDeviceCache() {
+    g_captureDeviceCache.clear();
+}
+void ResetCaptureSessionTracks() {
+    g_captureTracks.clear();
+    g_captureSeenThisScan.clear();
+    g_captureMonitorReady = false;
+    g_micConsentCache.clear();
+    ClearCaptureDeviceCache();
+}
+std::wstring CaptureSessionInstanceId(IAudioSessionControl* control, DWORD pid) {
+    std::wstring inst;
+    ComPtr<IAudioSessionControl2> control2;
+    if (control && SUCCEEDED(control->QueryInterface(IID_PPV_ARGS(&control2))) && control2) {
+        LPWSTR raw = nullptr;
+        if (SUCCEEDED(control2->GetSessionInstanceIdentifier(&raw)) && raw) {
+            inst = raw;
+            CoTaskMemFree(raw);
+        }
+    }
+    if (inst.empty()) {
+        inst = L"pid:" + std::to_wstring(pid);
+    }
+    return inst;
+}
+bool CaptureSessionIsLive(DWORD pid, AudioSessionState sessionState, const std::wstring& instanceId) {
+    const ULONGLONG nowTick = GetTickCount64();
+    constexpr ULONGLONG kNewSessionGraceMs = 1500;
+    g_captureSeenThisScan.insert(instanceId);
+    auto inserted = g_captureTracks.emplace(instanceId, CaptureInstanceTrack{});
+    CaptureInstanceTrack& track = inserted.first->second;
+    const bool existed = !inserted.second;
+    if (!existed) {
+        track.firstSeenTick = nowTick;
+        track.bornAfterReady = g_captureMonitorReady;
+    }
+    track.pid = pid;
+    if (sessionState == AudioSessionStateActive) {
+        track.seenActive = true;
+        return true;
+    }
+    if (sessionState != AudioSessionStateInactive) {
+        return false;
+    }
+    // Chrome keeps leftover Inactive capture sessions after the tab stops recording.
+    // waveIn capture often stays Inactive for the whole recording and never reports a peak.
+    if (track.seenActive) {
+        return false;
+    }
+    const MicConsentState consent = QueryProcessMicConsent(pid);
+    if (consent.inUse) {
+        return true;
+    }
+    // Unknown desktop capturers such as waveIn stay Inactive for the whole
+    // recording and disappear when capture stops. Sessions that already existed
+    // at startup and never became Active are leftovers (Cursor/Chrome) and stay hidden.
+    if (!consent.known) {
+        return track.bornAfterReady;
+    }
+    const bool inGrace = track.bornAfterReady && nowTick >= track.firstSeenTick &&
+                         (nowTick - track.firstSeenTick) <= kNewSessionGraceMs;
+    return inGrace;
+}
+bool ProbeCaptureManager(IAudioSessionManager2* manager, DWORD selfPid, std::wstring* outAppName) {
+    if (!manager) {
+        return false;
+    }
+    ComPtr<IAudioSessionEnumerator> sessions;
+    if (FAILED(manager->GetSessionEnumerator(&sessions)) || !sessions) {
+        g_privacyCaptureCacheDirty.store(true, std::memory_order_relaxed);
+        return false;
+    }
+    int sessionCount = 0;
+    sessions->GetCount(&sessionCount);
+    bool live = false;
+    for (int s = 0; s < sessionCount; ++s) {
+        ComPtr<IAudioSessionControl> control;
+        if (FAILED(sessions->GetSession(s, &control)) || !control) {
+            continue;
+        }
+        DWORD pid = 0;
+        AudioSessionState sessionState = AudioSessionStateInactive;
+        if (!CaptureSessionPidLive(control.Get(), selfPid, &pid, &sessionState)) {
+            continue;
+        }
+        const std::wstring instanceId = CaptureSessionInstanceId(control.Get(), pid);
+        if (CaptureSessionIsLive(pid, sessionState, instanceId)) {
+            RememberCaptureApp(pid, outAppName);
+            live = true;
+        }
+    }
+    return live;
+}
+bool CaptureManagerForDevice(IMMDevice* device, IAudioSessionManager2** managerOut) {
+    if (!device || !managerOut) {
+        return false;
+    }
+    *managerOut = nullptr;
+    ComPtr<IAudioSessionManager2> manager;
+    if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
+                                reinterpret_cast<void**>(manager.GetAddressOf()))) ||
+        !manager) {
+        return false;
+    }
+    *managerOut = manager.Detach();
+    return true;
+}
+bool ProbeCaptureDevice(IMMDevice* device, DWORD selfPid, std::wstring* outAppName) {
+    ComPtr<IAudioSessionManager2> manager;
+    if (!CaptureManagerForDevice(device, manager.GetAddressOf()) || !manager) {
+        return false;
+    }
+    return ProbeCaptureManager(manager.Get(), selfPid, outAppName);
+}
+bool CacheCaptureDevice(IMMDevice* device) {
+    if (!device) {
+        return false;
+    }
+    LPWSTR rawId = nullptr;
+    std::wstring id;
+    if (SUCCEEDED(device->GetId(&rawId)) && rawId) {
+        id = rawId;
+        CoTaskMemFree(rawId);
+    }
+    if (!id.empty()) {
+        for (const CaptureDeviceCacheEntry& entry : g_captureDeviceCache) {
+            if (entry.id == id) {
+                return true;
+            }
+        }
+    }
+    ComPtr<IAudioSessionManager2> manager;
+    if (!CaptureManagerForDevice(device, manager.GetAddressOf()) || !manager) {
+        return false;
+    }
+    CaptureDeviceCacheEntry entry;
+    entry.id = std::move(id);
+    entry.manager = std::move(manager);
+    g_captureDeviceCache.push_back(std::move(entry));
+    return true;
+}
+bool RebuildCaptureDeviceCache() {
+    ClearCaptureDeviceCache();
+    if (!EnsurePrivacyEnumerator()) {
+        return false;
+    }
+    ComPtr<IMMDevice> defaultDevice;
+    if (SUCCEEDED(g_privacyEnumerator->GetDefaultAudioEndpoint(eCapture, eConsole, &defaultDevice)) &&
+        defaultDevice) {
+        CacheCaptureDevice(defaultDevice.Get());
+    }
+    ComPtr<IMMDeviceCollection> devices;
+    if (FAILED(g_privacyEnumerator->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &devices)) ||
+        !devices) {
+        g_privacyCaptureCacheDirty.store(true, std::memory_order_relaxed);
+        return !g_captureDeviceCache.empty();
     }
     UINT deviceCount = 0;
     devices->GetCount(&deviceCount);
-    const DWORD selfPid = GetCurrentProcessId();
     for (UINT i = 0; i < deviceCount; ++i) {
         ComPtr<IMMDevice> device;
         if (FAILED(devices->Item(i, &device)) || !device) {
             continue;
         }
-        ComPtr<IAudioSessionManager2> manager;
-        if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
-                                    reinterpret_cast<void**>(manager.GetAddressOf()))) ||
-            !manager) {
-            continue;
-        }
-        ComPtr<IAudioSessionEnumerator> sessions;
-        if (FAILED(manager->GetSessionEnumerator(&sessions)) || !sessions) {
-            continue;
-        }
-        int sessionCount = 0;
-        sessions->GetCount(&sessionCount);
-        for (int s = 0; s < sessionCount; ++s) {
-            ComPtr<IAudioSessionControl> control;
-            if (FAILED(sessions->GetSession(s, &control)) || !control) {
-                continue;
-            }
-            AudioSessionState sessionState = AudioSessionStateInactive;
-            if (FAILED(control->GetState(&sessionState)) ||
-                sessionState == AudioSessionStateExpired) {
-                continue;
-            }
-            DWORD pid = 0;
-            ComPtr<IAudioSessionControl2> control2;
-            if (FAILED(control.As(&control2)) || !control2 || FAILED(control2->GetProcessId(&pid))) {
-                continue;
-            }
-            if (pid == 0 || pid == selfPid) {
-                continue;
-            }
-            HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-            const bool livePid = process != nullptr || GetLastError() == ERROR_ACCESS_DENIED;
-            if (process) {
-                CloseHandle(process);
-            }
-            if (!livePid) {
-                continue;
-            }
-            // Chrome and Cursor keep leftover Inactive capture sessions with peak 0.
-            // Live waveIn capture can stay Inactive with a small peak. Muted live
-            // capture can have peak 0, so a session that was Active recently still counts.
-            static std::unordered_map<DWORD, ULONGLONG> s_captureActiveAt;
-            const ULONGLONG nowTick = GetTickCount64();
-            constexpr float kCapturePeakEpsilon = 0.00001f;
-            constexpr ULONGLONG kCaptureRecentMs = 1500;
-            float peak = 0.0f;
-            ComPtr<IAudioMeterInformation> meter;
-            if (SUCCEEDED(control.As(&meter)) && meter) {
-                meter->GetPeakValue(&peak);
-            }
-            if (sessionState == AudioSessionStateActive) {
-                s_captureActiveAt[pid] = nowTick;
-            } else {
-                const auto seen = s_captureActiveAt.find(pid);
-                const bool recentlyActive =
-                    seen != s_captureActiveAt.end() && nowTick >= seen->second &&
-                    (nowTick - seen->second) <= kCaptureRecentMs;
-                if (peak <= kCapturePeakEpsilon && !recentlyActive) {
-                    continue;
-                }
-            }
-            for (auto it = s_captureActiveAt.begin(); it != s_captureActiveAt.end();) {
-                if (nowTick < it->second || nowTick - it->second > 8000) {
-                    it = s_captureActiveAt.erase(it);
-                } else {
-                    ++it;
-                }
-            }
-            if (outAppName && outAppName->empty()) {
-                std::wstring image;
-                if (ProcessImageNameForPid(pid, &image) && !image.empty()) {
-                    const size_t slash = image.find_last_of(L"\\/");
-                    *outAppName = slash == std::wstring::npos ? image : image.substr(slash + 1);
-                }
-            }
-            return true;
+        CacheCaptureDevice(device.Get());
+    }
+    return true;
+}
+bool ScanCaptureSessionsNow(std::wstring* outAppName = nullptr) {
+    if (!EnsurePrivacyEnumerator()) {
+        return false;
+    }
+    if (g_privacyCaptureCacheDirty.exchange(false, std::memory_order_relaxed) ||
+        g_captureDeviceCache.empty()) {
+        if (!RebuildCaptureDeviceCache()) {
+            return false;
         }
     }
-    return false;
+    g_captureSeenThisScan.clear();
+    const DWORD selfPid = GetCurrentProcessId();
+    bool live = false;
+    for (CaptureDeviceCacheEntry& entry : g_captureDeviceCache) {
+        if (entry.manager && ProbeCaptureManager(entry.manager.Get(), selfPid, outAppName)) {
+            live = true;
+        }
+    }
+    for (auto it = g_captureTracks.begin(); it != g_captureTracks.end();) {
+        if (g_captureSeenThisScan.find(it->first) == g_captureSeenThisScan.end()) {
+            it = g_captureTracks.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    g_captureMonitorReady = true;
+    return live;
+}
+std::mutex g_captureScanMutex;
+bool g_captureScanActive = false;
+std::wstring g_captureScanApp;
+DWORD WINAPI CaptureScanThreadProc(void*) {
+    const HRESULT coHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    while (WaitForSingleObject(g_stopEvent, 0) == WAIT_TIMEOUT) {
+        std::wstring app;
+        const bool active = ScanCaptureSessionsNow(&app);
+        bool changed = false;
+        {
+            std::lock_guard lock(g_captureScanMutex);
+            changed = g_captureScanActive != active || g_captureScanApp != app;
+            g_captureScanActive = active;
+            g_captureScanApp = std::move(app);
+        }
+        if (changed) {
+            WakePrivacyMonitor();
+        }
+        HANDLE waits[2] = {g_stopEvent, g_captureScanWakeEvent};
+        const DWORD waitCount = g_captureScanWakeEvent ? 2u : 1u;
+        WaitForMultipleObjects(waitCount, waits, FALSE, 150);
+    }
+    ReleasePrivacyEnumerator();
+    if (coHr == S_OK) {
+        CoUninitialize();
+    }
+    return 0;
+}
+bool IsCaptureSessionActive(std::wstring* outAppName = nullptr) {
+    if (!g_captureScanThread) {
+        return ScanCaptureSessionsNow(outAppName);
+    }
+    std::lock_guard lock(g_captureScanMutex);
+    if (outAppName && outAppName->empty()) {
+        *outAppName = g_captureScanApp;
+    }
+    return g_captureScanActive;
 }
 bool IsMicrophoneActive(std::wstring* outAppName = nullptr) {
     if (IsDeviceActiveViaRegistry(L"microphone", outAppName)) {
@@ -10329,7 +10757,7 @@ float StatusPillWidth(int count) {
     if (count <= 0) {
         return 0.0f;
     }
-    return 8.0f + static_cast<float>(count) * 24.0f;
+    return 12.0f + static_cast<float>(count) * 28.0f;
 }
 bool FileContainsEnabledAlarm(const std::wstring& path) {
     HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
@@ -10457,7 +10885,7 @@ void UpdatePrivacyIndicators() {
     static double s_micHoldUntil = 0.0;
     const double privacyNow = NowSeconds();
     if (mic) {
-        s_micHoldUntil = privacyNow + 1.5;
+        s_micHoldUntil = privacyNow + 0.9;
     } else if (privacySettings.privacyDots && privacySettings.privacyDotsMic &&
                privacyNow < s_micHoldUntil) {
         mic = true;
@@ -10472,12 +10900,9 @@ void UpdatePrivacyIndicators() {
     std::wstring gpsApp;
     const bool gps = privacySettings.gpsIndicator ? IsLocationActive(&gpsApp) : false;
     const bool alarmArmed = privacySettings.alarmIndicator ? WindowsAlarmArmed() : false;
-    const bool capsOn = LockKeyOn(VK_CAPITAL);
-    const bool numOn = LockKeyOn(VK_NUMLOCK);
     std::lock_guard lock(g_stateMutex);
     const bool changed = g_state.system.micActive != mic || g_state.system.cameraActive != cam ||
-                         g_state.system.gpsActive != gps || g_state.system.alarmArmed != alarmArmed ||
-                         g_state.capsLock.capsOn != capsOn || g_state.capsLock.numOn != numOn;
+                         g_state.system.gpsActive != gps || g_state.system.alarmArmed != alarmArmed;
     g_state.system.micActive = mic;
     g_state.system.cameraActive = cam;
     g_state.system.gpsActive = gps;
@@ -10485,11 +10910,27 @@ void UpdatePrivacyIndicators() {
     g_state.system.cameraApp = camApp;
     g_state.system.gpsApp = gpsApp;
     g_state.system.alarmArmed = alarmArmed;
-    g_state.capsLock.capsOn = capsOn;
-    g_state.capsLock.numOn = numOn;
     if (changed) {
+        AppLog(L"privacy mic=%d cam=%d gps=%d app=%s", mic ? 1 : 0, cam ? 1 : 0, gps ? 1 : 0,
+               micApp.c_str());
         g_layoutDirty = true;
+        if (HWND hwnd = g_hwnd) {
+            PostMessageW(hwnd, WM_APP_PRIVACY, 0, 0);
+        }
     }
+}
+DWORD WINAPI PrivacyThreadProc(void*) {
+    const HRESULT coHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    while (WaitForSingleObject(g_stopEvent, 0) == WAIT_TIMEOUT) {
+        UpdatePrivacyIndicators();
+        HANDLE waits[2] = {g_stopEvent, g_privacyWakeEvent};
+        const DWORD waitCount = g_privacyWakeEvent ? 2u : 1u;
+        WaitForMultipleObjects(waitCount, waits, FALSE, 150);
+    }
+    if (coHr == S_OK) {
+        CoUninitialize();
+    }
+    return 0;
 }
 std::wstring ReadClipboardText(HWND hwnd) {
     std::wstring text;
@@ -10914,7 +11355,7 @@ void CaptureShellNotification(HWND hwnd) {
     notification.active = true;
     notification.app = Loc(L"Notification");
     notification.title = title;
-    notification.expiresAt = NowSeconds() + 8.0;
+    HoldNotificationUntilClosed(notification);
     notification.aumid = QueryWindowAumid(hwnd);
     if (notification.aumid.empty()) {
         DWORD toastPid = 0;
@@ -11190,6 +11631,17 @@ bool ClipboardActionHitTest(int clientX, int clientY) {
            x <= g_clipActionR.load(std::memory_order_relaxed) &&
            y >= g_clipActionT.load(std::memory_order_relaxed) &&
            y <= g_clipActionB.load(std::memory_order_relaxed);
+}
+bool NoticeCloseHitTest(int clientX, int clientY) {
+    if (!g_noticeCloseHitValid.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    const float x = static_cast<float>(clientX) + g_clientContentOriginX.load(std::memory_order_relaxed);
+    const float y = static_cast<float>(clientY) + g_clientContentOriginY.load(std::memory_order_relaxed);
+    return x >= g_noticeCloseL.load(std::memory_order_relaxed) &&
+           x <= g_noticeCloseR.load(std::memory_order_relaxed) &&
+           y >= g_noticeCloseT.load(std::memory_order_relaxed) &&
+           y <= g_noticeCloseB.load(std::memory_order_relaxed);
 }
 bool PrivacyDotsHitTest(int clientX, int clientY) {
     if (!g_privacyHitValid.load(std::memory_order_relaxed)) {
@@ -14172,6 +14624,7 @@ public:
     bool HideSeasonalBusy() const {
         return flakeBusy_;
     }
+    bool MicVisBusy() const { return micVis_ > 0.02f && micVis_ < 0.98f; }
     bool Render(const SharedState& state, const Settings& settings, const Activity& primary,
                 const std::optional<Activity>& leftPill, const std::optional<Activity>& rightPill,
                 float width, float height, float nudge, bool hover, bool pinned, double now,
@@ -14263,7 +14716,7 @@ public:
             contentBottom = top;
         }
         hideRemnant_ = hideRemnant && placed.center.present;
-        hideSeasonal_ = hideRemnant_ && settings.autoHideStyle == AutoHideStyle::Seasonal &&
+        hideSeasonal_ = hideRemnant_ && settings.SeasonalRemnantWanted() &&
                         height <= HideRemnantLayout::kBranchHeight * settings.sizeScale + 12.0f;
         if (hideSeasonal_) {
             const float hang = HideRemnantLayout::kHang * settings.sizeScale;
@@ -14370,6 +14823,7 @@ public:
         const float scale = hoverScale;
         hoverScale_ = scale;
         g_privacyHitValid.store(false, std::memory_order_relaxed);
+        g_noticeCloseHitValid.store(false, std::memory_order_relaxed);
         if (placed.center.present) {
             DrawPill(state, settings, primary,
                      D2D1::RectF(placed.center.left, placed.center.top, placed.center.right(),
@@ -15660,7 +16114,7 @@ private:
             DrawCapsLock(state, unscaledRect);
             break;
         case IslandKind::Status:
-            DrawStatus(state, settings, unscaledRect);
+            DrawStatus(state, settings, unscaledRect, now);
             break;
         case IslandKind::Device:
             DrawDevice(state, unscaledRect);
@@ -15690,6 +16144,9 @@ private:
         }
         if (activity.kind == IslandKind::Idle || activity.kind == IslandKind::Media) {
             g_privacyHitValid.store(false, std::memory_order_relaxed);
+        }
+        if (settings.newYearEnabled && !hideRemnant_) {
+            DrawNewYearIslandDecor(unscaledRect, settings, now);
         }
         activeNotice_ = previousNotice;
         target_->SetTransform(oldTransform);
@@ -15788,6 +16245,322 @@ private:
             target_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(center.x, center.y - radius - 3.4f * scale),
                                                1.7f * scale, 1.7f * scale),
                                  capBrush, 1.15f * scale);
+        }
+    }
+    bool BuildFluffySnowGeometry(const D2D1_POINT_2F* centers, const float* rx, const float* ry, int count,
+                                 ComPtr<ID2D1Geometry>* geomOut) {
+        if (!d2dFactory_ || !centers || !rx || !ry || count < 1 || !geomOut) {
+            return false;
+        }
+        ComPtr<ID2D1EllipseGeometry> first;
+        if (FAILED(d2dFactory_->CreateEllipseGeometry(D2D1::Ellipse(centers[0], rx[0], ry[0]), &first)) ||
+            !first) {
+            return false;
+        }
+        ComPtr<ID2D1Geometry> current = first;
+        for (int i = 1; i < count; ++i) {
+            ComPtr<ID2D1EllipseGeometry> next;
+            if (FAILED(d2dFactory_->CreateEllipseGeometry(D2D1::Ellipse(centers[i], rx[i], ry[i]), &next)) ||
+                !next) {
+                return false;
+            }
+            ComPtr<ID2D1PathGeometry> combined;
+            if (FAILED(d2dFactory_->CreatePathGeometry(&combined)) || !combined) {
+                return false;
+            }
+            ComPtr<ID2D1GeometrySink> sink;
+            if (FAILED(combined->Open(&sink)) || !sink) {
+                return false;
+            }
+            if (FAILED(current->CombineWithGeometry(next.Get(), D2D1_COMBINE_MODE_UNION, nullptr,
+                                                    D2D1_DEFAULT_FLATTENING_TOLERANCE, sink.Get())) ||
+                FAILED(sink->Close())) {
+                return false;
+            }
+            current = combined;
+        }
+        *geomOut = std::move(current);
+        return true;
+    }
+    void FillSmoothSnow(ID2D1Geometry* geom, float topY, float bottomY, float opacity) {
+        if (!geom) {
+            return;
+        }
+        if (ID2D1SolidColorBrush* shadow =
+                AcquireBrush(D2D1::ColorF(0.50f, 0.64f, 0.80f, 0.22f * opacity))) {
+            D2D1_MATRIX_3X2_F old;
+            target_->GetTransform(&old);
+            target_->SetTransform(D2D1::Matrix3x2F::Translation(0.0f, 1.05f) * old);
+            target_->FillGeometry(geom, shadow);
+            target_->SetTransform(old);
+        }
+        const D2D1_GRADIENT_STOP stops[3] = {
+            {0.0f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.99f * opacity)},
+            {0.55f, D2D1::ColorF(0.97f, 0.98f, 1.0f, 0.98f * opacity)},
+            {1.0f, D2D1::ColorF(0.84f, 0.91f, 0.98f, 0.96f * opacity)},
+        };
+        if (ID2D1LinearGradientBrush* fill =
+                UseLinearGradient(snowGrad_, stops, 3, D2D1::Point2F(0.0f, topY),
+                                  D2D1::Point2F(0.0f, bottomY))) {
+            target_->FillGeometry(geom, fill);
+        } else if (ID2D1SolidColorBrush* body =
+                       AcquireBrush(D2D1::ColorF(0.98f, 0.99f, 1.0f, 0.98f * opacity))) {
+            target_->FillGeometry(geom, body);
+        }
+    }
+    void DrawFluffySnow(const D2D1_POINT_2F* centers, const float* rx, const float* ry, int count,
+                        float opacity) {
+        ComPtr<ID2D1Geometry> geom;
+        if (!BuildFluffySnowGeometry(centers, rx, ry, count, &geom) || !geom) {
+            return;
+        }
+        float topY = centers[0].y - ry[0];
+        float bottomY = centers[0].y + ry[0];
+        for (int i = 1; i < count; ++i) {
+            topY = std::min(topY, centers[i].y - ry[i]);
+            bottomY = std::max(bottomY, centers[i].y + ry[i]);
+        }
+        if (bottomY - topY < 1.0f) {
+            bottomY = topY + 1.0f;
+        }
+        FillSmoothSnow(geom.Get(), topY, bottomY, opacity);
+    }
+    void DrawNewYearSnowCorner(D2D1_RECT_F rect, bool rightSide, float radius, float scale,
+                               float opacity, bool compact) {
+        const float r = std::max(radius, 8.0f * scale);
+        const float dir = rightSide ? -1.0f : 1.0f;
+        const float origin = rightSide ? rect.right : rect.left;
+        const float top = rect.top;
+        const int count = compact ? 5 : 7;
+        D2D1_POINT_2F centers[7];
+        float rx[7];
+        float ry[7];
+        const float lobeX[7] = {0.18f, 0.38f, 0.58f, 0.78f, 0.98f, 1.18f, 1.36f};
+        const float lobeY[7] = {0.42f, 0.22f, 0.28f, 0.18f, 0.30f, 0.24f, 0.36f};
+        const float lobeRx[7] = {0.34f, 0.30f, 0.28f, 0.26f, 0.24f, 0.22f, 0.18f};
+        const float lobeRy[7] = {0.30f, 0.26f, 0.24f, 0.28f, 0.22f, 0.20f, 0.16f};
+        const float unit = (compact ? 16.5f : 22.0f) * scale;
+        for (int i = 0; i < count; ++i) {
+            centers[i] = D2D1::Point2F(origin + dir * (r * lobeX[i] + unit * 0.08f * static_cast<float>(i)),
+                                       top + r * lobeY[i] + (compact ? 1.2f : 1.8f) * scale);
+            rx[i] = unit * lobeRx[i];
+            ry[i] = unit * lobeRy[i];
+        }
+        DrawFluffySnow(centers, rx, ry, count, opacity);
+    }
+    void DrawSnowMound(float left, float right, float base, float peak, float opacity) {
+        const float w = right - left;
+        if (w < 8.0f) {
+            return;
+        }
+        const float h = std::max(4.0f, base - peak);
+        const float mid = (left + right) * 0.5f;
+        const D2D1_POINT_2F centers[6] = {
+            D2D1::Point2F(left + w * 0.16f, base - h * 0.34f),
+            D2D1::Point2F(left + w * 0.32f, base - h * 0.58f),
+            D2D1::Point2F(left + w * 0.46f, base - h * 0.82f),
+            D2D1::Point2F(mid + w * 0.08f, base - h * 0.64f),
+            D2D1::Point2F(left + w * 0.70f, base - h * 0.50f),
+            D2D1::Point2F(left + w * 0.84f, base - h * 0.32f),
+        };
+        const float rx[6] = {w * 0.18f, w * 0.17f, w * 0.16f, w * 0.17f, w * 0.16f, w * 0.17f};
+        const float ry[6] = {h * 0.38f, h * 0.50f, h * 0.58f, h * 0.52f, h * 0.44f, h * 0.36f};
+        DrawFluffySnow(centers, rx, ry, 6, opacity);
+    }
+    void DrawNewYearSnowLedge(D2D1_RECT_F rect, float scale, float opacity) {
+        const float w = rect.right - rect.left;
+        if (w < 18.0f) {
+            return;
+        }
+        const float base = rect.bottom - 0.4f * scale;
+        if (w < 48.0f) {
+            DrawSnowMound(rect.left + 0.6f * scale, rect.right - 0.6f * scale, base,
+                          base - 7.2f * scale, opacity);
+            return;
+        }
+        DrawSnowMound(rect.left + w * 0.04f, rect.left + w * 0.26f, base, base - 9.4f * scale, opacity);
+        DrawSnowMound(rect.left + w * 0.39f, rect.left + w * 0.58f, base, base - 8.0f * scale, opacity);
+        DrawSnowMound(rect.left + w * 0.71f, rect.left + w * 0.95f, base, base - 9.0f * scale, opacity);
+    }
+    void DrawNewYearLights(D2D1_RECT_F rect, float scale, float opacity, double now, bool compact) {
+        const float left = rect.left;
+        const float right = rect.right;
+        const float w = right - left;
+        const float y0 = rect.top + (compact ? 7.2f : 11.0f) * scale;
+        const float inset = (compact ? 16.0f : 22.0f) * scale;
+        if (w < inset * 2.4f) {
+            return;
+        }
+        ID2D1StrokeStyle* round = RoundStroke();
+        if (ID2D1SolidColorBrush* wire =
+                AcquireBrush(D2D1::ColorF(0.18f, 0.16f, 0.22f, 0.78f * opacity))) {
+            D2D1_POINT_2F prev = D2D1::Point2F(left + inset, y0);
+            const int waves = compact ? 8 : 12;
+            for (int i = 1; i <= waves; ++i) {
+                const float t = static_cast<float>(i) / static_cast<float>(waves);
+                const float x = left + inset + t * (w - inset * 2.0f);
+                const float y = y0 + std::sin(t * 9.4f) * (compact ? 2.1f : 3.4f) * scale;
+                target_->DrawLine(prev, D2D1::Point2F(x, y), wire, (compact ? 1.05f : 1.25f) * scale,
+                                  round);
+                prev = D2D1::Point2F(x, y);
+            }
+        }
+        const D2D1_COLOR_F lamps[5] = {
+            D2D1::ColorF(0.93f, 0.18f, 0.22f, 0.96f * opacity),
+            D2D1::ColorF(0.18f, 0.74f, 0.34f, 0.96f * opacity),
+            D2D1::ColorF(0.98f, 0.82f, 0.18f, 0.96f * opacity),
+            D2D1::ColorF(0.28f, 0.52f, 0.98f, 0.96f * opacity),
+            D2D1::ColorF(0.72f, 0.32f, 0.92f, 0.96f * opacity),
+        };
+        const int lampCount = compact ? std::max(6, static_cast<int>(w / (18.0f * scale)))
+                                      : std::max(9, static_cast<int>(w / (28.0f * scale)));
+        const float bulb = (compact ? 2.15f : 3.05f) * scale;
+        for (int i = 0; i < lampCount; ++i) {
+            const float t = (static_cast<float>(i) + 0.5f) / static_cast<float>(lampCount);
+            const float x = left + inset + t * (w - inset * 2.0f);
+            const float y = y0 + std::sin(t * 9.4f) * (compact ? 2.1f : 3.4f) * scale +
+                            (compact ? 2.4f : 3.6f) * scale;
+            const float pulse = 0.78f + 0.22f * std::sin(static_cast<float>(now) * 2.6f + t * 8.0f);
+            D2D1_COLOR_F lamp = lamps[i % 5];
+            lamp.a *= pulse;
+            if (ID2D1SolidColorBrush* glow = AcquireBrush(
+                    D2D1::ColorF(lamp.r, lamp.g, lamp.b, 0.22f * opacity * pulse))) {
+                target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), bulb + 1.6f * scale,
+                                                   bulb + 1.6f * scale),
+                                     glow);
+            }
+            if (ID2D1SolidColorBrush* lampBrush = AcquireBrush(lamp)) {
+                target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), bulb, bulb * 1.12f), lampBrush);
+            }
+        }
+    }
+    void DrawNewYearTree(D2D1_POINT_2F base, float scale, float opacity) {
+        const D2D1_COLOR_F needle = D2D1::ColorF(0.16f, 0.52f, 0.28f, 0.96f * opacity);
+        const D2D1_COLOR_F needleDark = D2D1::ColorF(0.10f, 0.36f, 0.20f, 0.94f * opacity);
+        const D2D1_COLOR_F trunk = D2D1::ColorF(0.42f, 0.26f, 0.12f, 0.95f * opacity);
+        const D2D1_COLOR_F star = D2D1::ColorF(0.98f, 0.84f, 0.22f, 0.98f * opacity);
+        if (ID2D1SolidColorBrush* trunkBrush = AcquireBrush(trunk)) {
+            target_->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(base.x - 2.1f * scale, base.y - 5.2f * scale,
+                                              base.x + 2.1f * scale, base.y),
+                                  1.1f * scale, 1.1f * scale),
+                trunkBrush);
+        }
+        auto fillTier = [&](float topY, float halfW, float height, ID2D1SolidColorBrush* brush) {
+            if (!d2dFactory_ || !brush) {
+                return;
+            }
+            ComPtr<ID2D1PathGeometry> tier;
+            if (FAILED(d2dFactory_->CreatePathGeometry(&tier)) || !tier) {
+                return;
+            }
+            ComPtr<ID2D1GeometrySink> sink;
+            if (FAILED(tier->Open(&sink)) || !sink) {
+                return;
+            }
+            sink->BeginFigure(D2D1::Point2F(base.x, topY), D2D1_FIGURE_BEGIN_FILLED);
+            sink->AddLine(D2D1::Point2F(base.x + halfW, topY + height));
+            sink->AddLine(D2D1::Point2F(base.x - halfW, topY + height));
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink->Close();
+            target_->FillGeometry(tier.Get(), brush);
+        };
+        if (ID2D1SolidColorBrush* darkBrush = AcquireBrush(needleDark)) {
+            fillTier(base.y - 22.0f * scale, 11.5f * scale, 10.5f * scale, darkBrush);
+            fillTier(base.y - 16.5f * scale, 9.2f * scale, 9.0f * scale, darkBrush);
+            fillTier(base.y - 11.2f * scale, 6.8f * scale, 7.4f * scale, darkBrush);
+        }
+        if (ID2D1SolidColorBrush* needleBrush = AcquireBrush(needle)) {
+            fillTier(base.y - 22.6f * scale, 10.6f * scale, 9.6f * scale, needleBrush);
+            fillTier(base.y - 17.0f * scale, 8.4f * scale, 8.2f * scale, needleBrush);
+            fillTier(base.y - 11.6f * scale, 6.1f * scale, 6.6f * scale, needleBrush);
+        }
+        if (ID2D1SolidColorBrush* starBrush = AcquireBrush(star)) {
+            target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(base.x, base.y - 24.4f * scale),
+                                               2.1f * scale, 2.1f * scale),
+                                 starBrush);
+        }
+        if (ID2D1SolidColorBrush* hat = AcquireBrush(D2D1::ColorF(0.86f, 0.16f, 0.20f, 0.96f * opacity))) {
+            target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(base.x + 5.6f * scale, base.y - 20.2f * scale),
+                                               3.4f * scale, 2.0f * scale),
+                                 hat);
+        }
+        if (ID2D1SolidColorBrush* pom =
+                AcquireBrush(D2D1::ColorF(0.96f, 0.97f, 1.0f, 0.96f * opacity))) {
+            target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(base.x + 8.4f * scale, base.y - 21.4f * scale),
+                                               1.35f * scale, 1.35f * scale),
+                                 pom);
+            target_->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(base.x + 2.4f * scale, base.y - 18.8f * scale,
+                                              base.x + 8.8f * scale, base.y - 17.2f * scale),
+                                  0.8f * scale, 0.8f * scale),
+                pom);
+        }
+        D2D1_RECT_F snowPad = D2D1::RectF(base.x - 16.0f * scale, base.y - 2.0f * scale,
+                                          base.x + 16.0f * scale, base.y + 6.0f * scale);
+        DrawNewYearSnowLedge(snowPad, scale, opacity);
+    }
+    void DrawNewYearGift(D2D1_POINT_2F origin, float scale, float opacity) {
+        const float s = 13.5f * scale;
+        if (ID2D1SolidColorBrush* box = AcquireBrush(D2D1::ColorF(0.86f, 0.16f, 0.20f, 0.96f * opacity))) {
+            target_->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(origin.x, origin.y - s, origin.x + s, origin.y), 1.6f * scale,
+                                  1.6f * scale),
+                box);
+        }
+        if (ID2D1SolidColorBrush* ribbon =
+                AcquireBrush(D2D1::ColorF(0.96f, 0.80f, 0.22f, 0.96f * opacity))) {
+            target_->FillRectangle(D2D1::RectF(origin.x + s * 0.42f, origin.y - s, origin.x + s * 0.58f,
+                                               origin.y),
+                                   ribbon);
+            target_->FillRectangle(D2D1::RectF(origin.x, origin.y - s * 0.58f, origin.x + s,
+                                               origin.y - s * 0.42f),
+                                   ribbon);
+            target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(origin.x + s * 0.38f, origin.y - s - 1.1f * scale),
+                                               2.3f * scale, 1.6f * scale),
+                                 ribbon);
+            target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(origin.x + s * 0.62f, origin.y - s - 1.1f * scale),
+                                               2.3f * scale, 1.6f * scale),
+                                 ribbon);
+        }
+        D2D1_RECT_F snowPad = D2D1::RectF(origin.x - 4.0f * scale, origin.y - 2.0f * scale,
+                                          origin.x + s + 6.0f * scale, origin.y + 5.0f * scale);
+        DrawNewYearSnowLedge(snowPad, scale, opacity);
+    }
+    void DrawNewYearIslandDecor(D2D1_RECT_F rect, const Settings& settings, double now) {
+        const float w = rect.right - rect.left;
+        const float h = rect.bottom - rect.top;
+        if (w < 72.0f || h < 28.0f) {
+            return;
+        }
+        const float scale = settings.sizeScale;
+        const float opacity = settingsOpacity_;
+        const bool compact = h < 70.0f;
+        const float radius = ContentIslandRadius(h);
+        ComPtr<ID2D1Geometry> mask = CreateIslandMaskGeometry(rect, radius, settings.notchStyle);
+        ID2D1Layer* layer = AcquireLayer();
+        const bool clipped = mask && layer;
+        if (clipped) {
+            target_->PushLayer(
+                D2D1::LayerParameters(rect, mask.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE), layer);
+        }
+        DrawNewYearSnowCorner(rect, false, radius, scale, opacity, compact);
+        DrawNewYearSnowCorner(rect, true, radius, scale, opacity, compact);
+        DrawNewYearLights(rect, scale, opacity, now, compact);
+        if (!compact) {
+            DrawNewYearSnowLedge(rect, scale, opacity);
+            DrawSeasonalSnowflake(D2D1::Point2F(rect.left + 20.0f * scale, rect.top + 38.0f * scale),
+                                  5.0f * scale, static_cast<float>(now) * 0.25f, scale, 0.78f * opacity);
+            DrawSeasonalSnowflake(D2D1::Point2F(rect.right - 46.0f * scale, rect.bottom - 28.0f * scale),
+                                  4.4f * scale, static_cast<float>(now) * 0.18f + 0.8f, scale,
+                                  0.70f * opacity);
+            DrawNewYearGift(D2D1::Point2F(rect.left + 12.0f * scale, rect.bottom - 10.0f * scale), scale,
+                            opacity);
+            DrawNewYearTree(D2D1::Point2F(rect.right - 24.0f * scale, rect.top + 46.0f * scale), scale,
+                            opacity);
+        }
+        if (clipped) {
+            target_->PopLayer();
         }
     }
     void DrawSeasonalHeart(D2D1_POINT_2F center, float radius, float scale, float opacity) {
@@ -15891,7 +16664,6 @@ private:
     }
     void DrawHideBranch(const Settings& settings, D2D1_RECT_F strip, SeasonalHideEvent event) {
         const float scale = settings.sizeScale;
-        const float cx = (strip.left + strip.right) * 0.5f;
         const float cy = (strip.top + strip.bottom) * 0.5f;
         const float w = strip.right - strip.left;
         const float h = strip.bottom - strip.top;
@@ -15963,31 +16735,27 @@ private:
             drawNeedles(needleBrush, 1.05f * scale, h * 0.42f, 0.58f);
         }
         if (event == SeasonalHideEvent::NewYear || event == SeasonalHideEvent::Winter) {
-            const D2D1_COLOR_F snow = D2D1::ColorF(0.96f, 0.98f, 1.0f, 0.94f * settingsOpacity_);
-            const D2D1_COLOR_F snowShade = D2D1::ColorF(0.82f, 0.88f, 0.96f, 0.55f * settingsOpacity_);
-            if (ID2D1SolidColorBrush* snowBrush = AcquireBrush(snow)) {
-                const float ys = cy - h * 0.18f;
-                const float puffs[][3] = {
-                    {-0.40f, 2.6f, 1.7f}, {-0.26f, 3.2f, 2.0f}, {-0.10f, 3.6f, 2.2f},
-                    {0.04f, 3.3f, 1.9f},  {0.20f, 3.0f, 1.8f},  {0.34f, 2.5f, 1.55f},
-                };
-                for (const auto& puff : puffs) {
-                    target_->FillEllipse(
-                        D2D1::Ellipse(D2D1::Point2F(cx + w * puff[0], ys), puff[1] * scale,
-                                      puff[2] * scale),
-                        snowBrush);
-                }
-            }
-            if (ID2D1SolidColorBrush* shadeBrush = AcquireBrush(snowShade)) {
-                target_->FillEllipse(
-                    D2D1::Ellipse(D2D1::Point2F(cx - w * 0.08f, cy - h * 0.06f), 4.2f * scale,
-                                  1.15f * scale),
-                    shadeBrush);
-            }
+            const float left = strip.left + 5.0f * scale;
+            const float top = strip.top + 0.4f * scale;
+            const D2D1_POINT_2F centers[8] = {
+                D2D1::Point2F(strip.left + w * 0.50f, top + 4.6f * scale),
+                D2D1::Point2F(left + w * 0.08f, top + 3.6f * scale),
+                D2D1::Point2F(left + w * 0.22f, top + 2.8f * scale),
+                D2D1::Point2F(left + w * 0.36f, top + 3.4f * scale),
+                D2D1::Point2F(left + w * 0.50f, top + 2.6f * scale),
+                D2D1::Point2F(left + w * 0.64f, top + 3.3f * scale),
+                D2D1::Point2F(left + w * 0.78f, top + 2.9f * scale),
+                D2D1::Point2F(left + w * 0.90f, top + 3.7f * scale),
+            };
+            const float rx[8] = {w * 0.46f, 9.6f * scale, 10.2f * scale, 9.8f * scale,
+                                 10.4f * scale, 9.7f * scale, 10.0f * scale, 9.4f * scale};
+            const float ry[8] = {3.1f * scale, 3.6f * scale, 4.2f * scale, 3.7f * scale,
+                                 4.3f * scale, 3.8f * scale, 4.1f * scale, 3.5f * scale};
+            DrawFluffySnow(centers, rx, ry, 8, settingsOpacity_);
         }
     }
     void DrawHideSeasonal(const Settings& settings, D2D1_RECT_F strip, double now) {
-        const SeasonalHideEvent event = CurrentSeasonalHideEvent();
+        const SeasonalHideEvent event = CurrentSeasonalHideEvent(settings.newYearEnabled);
         DrawHideBranch(settings, strip, event);
         const float scale = settings.sizeScale;
         const float cx = (strip.left + strip.right) * 0.5f;
@@ -17900,7 +18668,6 @@ private:
         }
     }
     void DrawTimeDashboard(const SharedState& state, D2D1_RECT_F rect, const Settings& settings, double now, float scale, SYSTEMTIME& local) {
-        (void)now;
         const float cx = (rect.left + rect.right) * 0.5f;
         const float cy = (rect.top + rect.bottom) * 0.5f;
         if (settings.clockAccentGlow) {
@@ -17938,7 +18705,8 @@ private:
         textBrush_->SetOpacity(0.98f);
         const bool micActive = state.system.micActive && settings.privacyDots && settings.privacyDotsMic;
         const bool camActive = state.system.cameraActive && settings.privacyDots && settings.privacyDotsCam;
-        if (camActive || micActive) {
+        StepMicVis(micActive, now);
+        if (camActive || micActive || micVis_ > 0.02f) {
             std::wstring label;
             D2D1_COLOR_F dotColor;
             dotColor = D2D1::ColorF(1.0f, 0.231f, 0.188f, 1.0f);
@@ -17980,7 +18748,8 @@ private:
                     DWRITE_TEXT_METRICS tm = {};
                     textLayout->GetMetrics(&tm);
                     const float pillH = 22.0f * scale;
-                    const float pillW = tm.width + 28.0f * scale;
+                    const float glyphPad = 22.0f * scale;
+                    const float pillW = tm.width + 18.0f * scale + glyphPad;
                     const float pillX = cx - pillW * 0.5f;
                     const float pillY = rect.bottom - 18.0f * scale - pillH;
                     ComPtr<ID2D1SolidColorBrush> badgeBg;
@@ -17990,18 +18759,29 @@ private:
                             D2D1::RoundedRect(D2D1::RectF(pillX, pillY, pillX + pillW, pillY + pillH), pillH * 0.5f, pillH * 0.5f),
                             badgeBg.Get());
                     }
-                    ComPtr<ID2D1SolidColorBrush> dotBrush;
-                    dotColor.a = settingsOpacity_;
-                    target_->CreateSolidColorBrush(dotColor, &dotBrush);
-                    if (dotBrush) {
-                        const float badgeDotR = 3.5f * scale;
-                        target_->FillEllipse(
-                            D2D1::Ellipse(D2D1::Point2F(pillX + 10.0f * scale, pillY + pillH * 0.5f), badgeDotR, badgeDotR),
-                            dotBrush.Get());
+                    if (micActive || micVis_ > 0.02f) {
+                        DrawMicGlyph(D2D1::Point2F(pillX + 11.0f * scale, pillY + pillH * 0.5f),
+                                     7.5f * scale, dotColor, settingsOpacity_);
+                    } else if (iconFormat_ || textFormat_) {
+                        IDWriteTextFormat* camFmt = iconFormat_ ? iconFormat_.Get() : textFormat_.Get();
+                        const wchar_t* camGlyph = usingFluentIcons_ ? L"\uE722" : L"\uE722";
+                        D2D1_COLOR_F camTint = dotColor;
+                        camTint.a = settingsOpacity_;
+                        textBrush_->SetColor(camTint);
+                        textBrush_->SetOpacity(0.95f);
+                        camFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                        camFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                        const D2D1_RECT_F camBox = D2D1::RectF(pillX + 2.0f * scale, pillY,
+                                                               pillX + 20.0f * scale, pillY + pillH);
+                        target_->DrawTextW(camGlyph, 1, camFmt, camBox, textBrush_.Get(),
+                                           D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                        camFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                        camFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+                        textBrush_->SetColor(settings.textPrimaryColor);
                     }
                     mutedBrush_->SetOpacity(0.90f);
                     target_->DrawTextLayout(
-                        D2D1::Point2F(pillX + 18.0f * scale, pillY + (pillH - tm.height) * 0.5f),
+                        D2D1::Point2F(pillX + glyphPad, pillY + (pillH - tm.height) * 0.5f),
                         textLayout.Get(), mutedBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
                     mutedBrush_->SetOpacity(0.75f);
                 }
@@ -21460,9 +22240,6 @@ private:
         if (boxH < 28.0f || boxW < 80.0f)
             return;
         const double now = NowSeconds();
-        const float ttl = 8.0f;
-        const float remaining = Clamp(static_cast<float>(notice.expiresAt - now), 0.0f, ttl);
-        const float progress = remaining / ttl;
         const bool compact = boxH < 64.0f;
         const bool showBody = !notice.body.empty() && boxH >= 72.0f;
         const float pad = compact ? 8.0f : (boxH >= 100.0f ? 16.0f : 12.0f);
@@ -21503,9 +22280,11 @@ private:
             textBrush_->SetOpacity(0.90f);
         }
         const float tx = badge.right + (compact ? 8.0f : 12.0f);
-        const float textRight = rect.right - pad;
-        const bool showBar = frameSettings_.statusCountdownProgress;
-        const float textBottom = showBar ? (rect.bottom - 10.0f) : (rect.bottom - pad);
+        const float closeSz = compact ? 16.0f : 18.0f;
+        const float closeCx = rect.right - pad - closeSz * 0.5f;
+        const float closeCy = compact ? cy : (rect.top + pad + closeSz * 0.5f);
+        const float textRight = closeCx - closeSz * 0.5f - 6.0f;
+        const float textBottom = rect.bottom - pad;
         const std::wstring appLabel =
             (notice.app.empty() ||
              notice.app == L"Notification" ||
@@ -21556,8 +22335,25 @@ private:
             }
         }
         textBrush_->SetOpacity(0.90f);
-        DrawCountdownProgress(tx, textRight, rect.bottom - 6.0f, progress);
         mutedBrush_->SetOpacity(0.50f);
+        if (ID2D1SolidColorBrush* closeBg = AcquireBrush(WithAlpha(material_.raisedStrong, 0.92f))) {
+            target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(closeCx, closeCy), closeSz * 0.5f,
+                                               closeSz * 0.5f),
+                                 closeBg);
+        }
+        if (ID2D1SolidColorBrush* closeFg = AcquireBrush(WithAlpha(material_.textSecondary, 0.95f))) {
+            const float arm = closeSz * 0.22f;
+            const float stroke = std::max(1.2f, closeSz * 0.12f);
+            target_->DrawLine(D2D1::Point2F(closeCx - arm, closeCy - arm),
+                              D2D1::Point2F(closeCx + arm, closeCy + arm), closeFg, stroke);
+            target_->DrawLine(D2D1::Point2F(closeCx + arm, closeCy - arm),
+                              D2D1::Point2F(closeCx - arm, closeCy + arm), closeFg, stroke);
+        }
+        g_noticeCloseL.store(closeCx - closeSz * 0.7f, std::memory_order_relaxed);
+        g_noticeCloseT.store(closeCy - closeSz * 0.7f, std::memory_order_relaxed);
+        g_noticeCloseR.store(closeCx + closeSz * 0.7f, std::memory_order_relaxed);
+        g_noticeCloseB.store(closeCy + closeSz * 0.7f, std::memory_order_relaxed);
+        g_noticeCloseHitValid.store(true, std::memory_order_relaxed);
     }
     void DrawVolume(const SharedState& state, D2D1_RECT_F rect) {
         if (rect.bottom - rect.top < 20.0f || rect.right - rect.left < 56.0f)
@@ -21695,11 +22491,79 @@ private:
         textBrush_->SetOpacity(0.90f);
         mutedBrush_->SetOpacity(0.58f);
     }
-    void DrawStatus(const SharedState& state, const Settings& settings, D2D1_RECT_F rect) {
+    void StepMicVis(bool want, double now) {
+        float dt = 0.016f;
+        if (micVisAt_ > 0.0) {
+            dt = Clamp(static_cast<float>(now - micVisAt_), 0.001f, 0.050f);
+        }
+        micVisAt_ = now;
+        const float target = want ? 1.0f : 0.0f;
+        const float speed = want ? 8.5f : 7.0f;
+        micVis_ += (target - micVis_) * Clamp(speed * dt, 0.0f, 1.0f);
+        if (std::fabs(micVis_ - target) < 0.02f) {
+            micVis_ = target;
+        }
+    }
+    void DrawMicGlyph(D2D1_POINT_2F c, float s, const D2D1_COLOR_F& color, float opacity) {
+        if (s < 2.0f || opacity <= 0.01f) {
+            return;
+        }
+        const float vis = Clamp(micVis_, 0.0f, 1.0f);
+        const float scale = 0.82f + 0.18f * vis;
+        s *= scale;
+        opacity *= vis;
+        D2D1_COLOR_F tint = color;
+        tint.a *= opacity;
+        D2D1_COLOR_F grille = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.96f * opacity);
+        ID2D1SolidColorBrush* brush = AcquireBrush(tint);
+        ID2D1SolidColorBrush* grilleBrush = AcquireBrush(grille);
+        if (!brush) {
+            return;
+        }
+        ID2D1StrokeStyle* round = RoundStroke();
+        const float stroke = std::max(1.35f, s * 0.16f);
+        const D2D1_ROUNDED_RECT head = D2D1::RoundedRect(
+            D2D1::RectF(c.x - s * 0.28f, c.y - s * 0.92f, c.x + s * 0.28f, c.y + s * 0.10f),
+            s * 0.28f, s * 0.28f);
+        target_->FillRoundedRectangle(head, brush);
+        if (grilleBrush) {
+            const float barW = s * 0.15f;
+            const float barH = std::max(1.05f, s * 0.075f);
+            const float ys[3] = {c.y - s * 0.58f, c.y - s * 0.38f, c.y - s * 0.18f};
+            for (float y : ys) {
+                target_->FillRoundedRectangle(
+                    D2D1::RoundedRect(D2D1::RectF(c.x - barW, y - barH, c.x + barW, y + barH), barH, barH),
+                    grilleBrush);
+            }
+        }
+        if (d2dFactory_) {
+            ComPtr<ID2D1PathGeometry> yoke;
+            if (SUCCEEDED(d2dFactory_->CreatePathGeometry(&yoke)) && yoke) {
+                ComPtr<ID2D1GeometrySink> sink;
+                if (SUCCEEDED(yoke->Open(&sink)) && sink) {
+                    sink->BeginFigure(D2D1::Point2F(c.x - s * 0.50f, c.y - s * 0.16f),
+                                      D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(c.x - s * 0.50f, c.y + s * 0.42f),
+                                                        D2D1::Point2F(c.x + s * 0.50f, c.y + s * 0.42f),
+                                                        D2D1::Point2F(c.x + s * 0.50f, c.y - s * 0.16f)));
+                    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                    sink->Close();
+                    target_->DrawGeometry(yoke.Get(), brush, stroke, round);
+                }
+            }
+        }
+        target_->DrawLine(D2D1::Point2F(c.x, c.y + s * 0.40f), D2D1::Point2F(c.x, c.y + s * 0.68f), brush,
+                          stroke, round);
+        target_->FillRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(c.x - s * 0.30f, c.y + s * 0.64f, c.x + s * 0.30f, c.y + s * 0.80f),
+                              s * 0.08f, s * 0.08f),
+            brush);
+    }
+    void DrawStatus(const SharedState& state, const Settings& settings, D2D1_RECT_F rect, double now) {
         if (rect.bottom - rect.top < 16.0f || rect.right - rect.left < 20.0f) {
             return;
         }
-        const float slot = 24.0f;
+        const float slot = 28.0f;
         int visible = 0;
         if (settings.capsLock && state.capsLock.capsOn) {
             ++visible;
@@ -21707,7 +22571,9 @@ private:
         if (settings.numLock && state.capsLock.numOn) {
             ++visible;
         }
-        if (settings.privacyDots && settings.privacyDotsMic && state.system.micActive) {
+        StepMicVis(settings.privacyDots && settings.privacyDotsMic && state.system.micActive, now);
+        if (settings.privacyDots && settings.privacyDotsMic &&
+            (state.system.micActive || micVis_ > 0.02f)) {
             ++visible;
         }
         if (settings.privacyDots && settings.privacyDotsCam && state.system.cameraActive) {
@@ -21761,8 +22627,11 @@ private:
         }
         const D2D1_COLOR_F privacy = D2D1::ColorF(1.0f, 0.27f, 0.23f, 1.0f);
         const D2D1_COLOR_F idle = settings.textPrimaryColor;
-        if (settings.privacyDots && settings.privacyDotsMic && state.system.micActive) {
-            drawIcon(L"\uE720", privacy);
+        if (settings.privacyDots && settings.privacyDotsMic &&
+            (state.system.micActive || micVis_ > 0.02f)) {
+            const float cy = (rect.top + rect.bottom) * 0.5f;
+            DrawMicGlyph(D2D1::Point2F(x + slot * 0.5f, cy), slot * 0.40f, privacy, settingsOpacity_);
+            x += slot;
         }
         if (settings.privacyDots && settings.privacyDotsCam && state.system.cameraActive) {
             drawIcon(L"\uE722", privacy);
@@ -22834,6 +23703,8 @@ private:
     int lastSideMask_ = 0;
     const NotificationSnapshot* activeNotice_ = nullptr;
     BYTE lastAlpha_ = 0;
+    float micVis_ = 0.0f;
+    double micVisAt_ = 0.0;
     bool stageValid_ = false;
     double lastFullPaint_ = -1e9;
     D2D1_RECT_F pillRects_[DwmBackdrop::kMaxPills] = {};
@@ -23071,6 +23942,7 @@ private:
     ComPtr<ID2D1SolidColorBrush> raisedStrongBrush_;
     LinearGradientSlot depthGrad_;
     LinearGradientSlot trackGrad_;
+    LinearGradientSlot snowGrad_;
     RadialGradientSlot bloomGrad_;
     ShapeEntry shapeCache_[kShapeCacheSize];
     uint64_t shapeClock_ = 0;
@@ -23096,7 +23968,7 @@ Activity ActivityForKind(IslandKind kind, const Settings& settings) {
         activity.height = 56.0f;
         break;
     case IslandKind::Notification:
-        activity.width = 220.0f;
+        activity.width = 248.0f;
         activity.height = 56.0f;
         break;
     case IslandKind::Volume:
@@ -24085,6 +24957,12 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         return 0;
     case WM_APP_MOUSE_WAKE:
         return 0;
+    case WM_APP_PRIVACY:
+        g_layoutDirty = true;
+        if (hwnd) {
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
     case WM_APP_CAPSLOCK: {
         const bool capsOn = (lParam & 1) != 0;
         const bool numOn = (lParam & 2) != 0;
@@ -24129,6 +25007,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             }
             TriggerNudge();
         }
+        WakePrivacyMonitor();
         return 0;
     }
     case WM_POWERBROADCAST: {
@@ -24697,6 +25576,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return 0;
         }
         if (onLeft && slots.hasLeft && slots.left == IslandKind::Notification) {
+            const bool closeOnly = NoticeCloseHitTest(xPos, yPos);
             NotificationSnapshot snap;
             {
                 std::lock_guard lock(g_stateMutex);
@@ -24710,7 +25590,9 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     g_state.notification.expiresAt = 0.0;
                 }
             }
-            OpenNotificationSource(std::move(snap));
+            if (!closeOnly) {
+                OpenNotificationSource(std::move(snap));
+            }
             g_layoutDirty = true;
             TriggerNudge();
             return 0;
@@ -25297,7 +26179,7 @@ DWORD WINAPI RenderThreadProc(void*) {
     SpringValue nudgeSpring;
     SpringValue volumeBarSpring;
     const bool startRemnant = frame.autoHideIdleSeconds == -1;
-    const bool startSeasonal = frame.autoHideStyle == AutoHideStyle::Seasonal;
+    const bool startSeasonal = frame.SeasonalRemnantWanted();
     widthSpring.Reset((startRemnant ? (startSeasonal ? HideRemnantLayout::kBranchWidth
                                                      : HideRemnantLayout::kStripWidth)
                                     : 120.0f) *
@@ -25408,8 +26290,33 @@ DWORD WINAPI RenderThreadProc(void*) {
                     } else if (g_fullscreenOverrideVisible.load()) {
                         g_autoHiddenParked = false;
                     }
+                    if (g_autoHiddenParked.load()) {
+                        bool privacyWake = false;
+                        {
+                            std::lock_guard lock(g_stateMutex);
+                            privacyWake =
+                                (frame.privacyDots && frame.privacyDotsMic && g_state.system.micActive) ||
+                                (frame.privacyDots && frame.privacyDotsCam &&
+                                 g_state.system.cameraActive) ||
+                                (frame.gpsIndicator && g_state.system.gpsActive);
+                        }
+                        if (privacyWake) {
+                            g_autoHiddenParked = false;
+                        }
+                    }
                 } else {
                     MsgWaitForMultipleObjects(1, &g_stopEvent, FALSE, INFINITE, QS_ALLINPUT);
+                    bool privacyWake = false;
+                    {
+                        std::lock_guard lock(g_stateMutex);
+                        privacyWake =
+                            (frame.privacyDots && frame.privacyDotsMic && g_state.system.micActive) ||
+                            (frame.privacyDots && frame.privacyDotsCam && g_state.system.cameraActive) ||
+                            (frame.gpsIndicator && g_state.system.gpsActive);
+                    }
+                    if (privacyWake) {
+                        g_autoHiddenParked = false;
+                    }
                 }
                 nextFrameTarget = std::chrono::steady_clock::now();
                 continue;
@@ -25442,9 +26349,9 @@ DWORD WINAPI RenderThreadProc(void*) {
             UpdateProgressSnapshot();
             nextProgressPoll = now + (frame.progress ? tune.progressActiveSec : tune.progressIdleSec);
         }
-        if (!pollBusy && now >= nextPrivacyPoll) {
+        if (!g_privacyThread && !pollBusy && now >= nextPrivacyPoll) {
             UpdatePrivacyIndicators();
-            nextPrivacyPoll = now + tune.privacyPollSec;
+            nextPrivacyPoll = now + (std::min)(tune.privacyPollSec, 0.35);
         }
         bool timerJustCompleted = false;
         SharedState snapshot;
@@ -25485,6 +26392,10 @@ DWORD WINAPI RenderThreadProc(void*) {
             auto settleNotice = [&](NotificationSnapshot& note, NotificationSnapshot& snapNote,
                                     bool overPill) {
                 if (!note.active) {
+                    return;
+                }
+                if (note.expiresAt >= kNoticePersistUntil * 0.5) {
+                    snapNote = note;
                     return;
                 }
                 if (overPill) {
@@ -25859,7 +26770,7 @@ DWORD WINAPI RenderThreadProc(void*) {
             leftPill.reset();
             rightPill.reset();
         } else if (hideToRemnant) {
-            if (frame.autoHideStyle == AutoHideStyle::Seasonal) {
+            if (frame.SeasonalRemnantWanted()) {
                 primary.width = HideRemnantLayout::kBranchWidth * sizeScale;
                 primary.height = HideRemnantLayout::kBranchHeight * sizeScale;
             } else {
@@ -26028,9 +26939,9 @@ DWORD WINAPI RenderThreadProc(void*) {
         };
         const bool countdownBarsOn = frame.statusCountdownProgress;
         const bool seasonalRemnant =
-            hideRemnantLatched && frame.autoHideStyle == AutoHideStyle::Seasonal;
+            hideRemnantLatched && frame.SeasonalRemnantWanted();
         const bool continuousAnimation =
-            mediaAnimating || renderer.HideSeasonalBusy() || seasonalRemnant ||
+            mediaAnimating || renderer.HideSeasonalBusy() || renderer.MicVisBusy() || seasonalRemnant ||
             (leftPill && (isTransientPill(leftPill->kind) ||
                           (countdownBarsOn && hasCountdownBar(leftPill->kind)))) ||
             (rightPill && isTransientPill(rightPill->kind));
@@ -26210,7 +27121,7 @@ DWORD WINAPI RenderThreadProc(void*) {
             // The transparent part of the dock does not receive WM_MOUSELEAVE.
             const bool overGap = dockHover || (holdExpansion && !hover);
             DWORD waitMs = overGap ? std::min<DWORD>(80, tune.idleWaitMs) : tune.idleWaitMs;
-            if (hideRemnantLatched && frame.autoHideStyle == AutoHideStyle::Seasonal) {
+            if (hideRemnantLatched && frame.SeasonalRemnantWanted()) {
                 waitMs = std::min<DWORD>(waitMs, renderer.HideSeasonalBusy() ? 16 : 50);
             }
             const double deadline = idle.NextHide(frame.autoHideIdleSeconds, showUntil);
@@ -26282,9 +27193,11 @@ bool StartThreads() {
     g_settingsChangedEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     g_renderReadyEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_mediaRefreshEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    g_privacyWakeEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    g_captureScanWakeEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     g_renderStarted.store(false, std::memory_order_relaxed);
     if (!g_stopEvent || !g_settingsChangedEvent || !g_renderReadyEvent ||
-        !g_mediaRefreshEvent) {
+        !g_mediaRefreshEvent || !g_privacyWakeEvent || !g_captureScanWakeEvent) {
         AppLog(L"Failed to create one or more synchronization events (error %lu).",
                GetLastError());
         return false;
@@ -26335,6 +27248,14 @@ bool StartThreads() {
 
     if (!startThread(&g_bluetoothThread, BluetoothThreadProc,
                      L"Bluetooth thread")) {
+        return false;
+    }
+
+    if (!startThread(&g_captureScanThread, CaptureScanThreadProc, L"capture scan thread")) {
+        return false;
+    }
+
+    if (!startThread(&g_privacyThread, PrivacyThreadProc, L"privacy thread")) {
         return false;
     }
 
@@ -26392,6 +27313,8 @@ void StopThreads() {
         g_keyboardThread,
         g_mouseThread,
         g_bluetoothThread,
+        g_privacyThread,
+        g_captureScanThread,
     };
 
     std::vector<HANDLE> activeThreads;
@@ -26405,7 +27328,7 @@ void StopThreads() {
     // Never wait forever — a stuck worker would pin Local\DynamicIslandLux.
     const wchar_t* threadNames[] = {
         L"render", L"media", L"weather", L"lyrics", L"notification",
-        L"keyboard", L"mouse", L"bluetooth",
+        L"keyboard", L"mouse", L"bluetooth", L"privacy", L"capture-scan",
     };
     DWORD waitMs = INFINITE;
     waitMs = (LuxSmokeTimeoutMs() > 0) ? LuxSmokeTimeoutMs() : 15000u;
@@ -26462,6 +27385,8 @@ void StopThreads() {
     g_mouseThread = nullptr;
     g_mouseThreadId = 0;
     g_bluetoothThread = nullptr;
+    g_privacyThread = nullptr;
+    g_captureScanThread = nullptr;
 
     if (g_stopEvent) {
         CloseHandle(g_stopEvent);
@@ -26474,6 +27399,14 @@ void StopThreads() {
     if (g_mediaRefreshEvent) {
         CloseHandle(g_mediaRefreshEvent);
         g_mediaRefreshEvent = nullptr;
+    }
+    if (g_privacyWakeEvent) {
+        CloseHandle(g_privacyWakeEvent);
+        g_privacyWakeEvent = nullptr;
+    }
+    if (g_captureScanWakeEvent) {
+        CloseHandle(g_captureScanWakeEvent);
+        g_captureScanWakeEvent = nullptr;
     }
     if (g_renderReadyEvent) {
         CloseHandle(g_renderReadyEvent);

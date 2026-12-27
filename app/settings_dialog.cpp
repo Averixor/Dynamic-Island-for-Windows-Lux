@@ -78,7 +78,8 @@ constexpr int kMaxLabelW = 300;
 
 constexpr SettingGroup kNavOrder[] = {
     SettingGroup::General,    SettingGroup::Appearance, SettingGroup::Themes, SettingGroup::Modules,
-    SettingGroup::Behavior,   SettingGroup::Animations, SettingGroup::Indicators, SettingGroup::Shortcuts,
+    SettingGroup::Events,     SettingGroup::Behavior,   SettingGroup::Animations, SettingGroup::Indicators,
+    SettingGroup::Shortcuts,
 };
 
 const wchar_t kScrollClass[] = L"DynamicIslandLux.SettingsScroll";
@@ -1122,7 +1123,7 @@ void PaintNavButton(HWND hwnd, HDC hdc, const DialogState& st) {
   wchar_t text[128] = {};
   GetWindowTextW(hwnd, text, ARRAYSIZE(text));
   RECT textRc = pill;
-  static constexpr wchar_t icons[] = {0xE713, 0xE7F8, 0xE790, 0xE74C, 0xE962, 0xE768, 0xE7F4, 0xE765};
+  static constexpr wchar_t icons[] = {0xE713, 0xE7F8, 0xE790, 0xE74C, 0xE91B, 0xE962, 0xE768, 0xE7F4, 0xE765};
   static_assert(ARRAYSIZE(icons) == ARRAYSIZE(kNavOrder));
   if (st.navIconFont && index >= 0 && index < static_cast<int>(ARRAYSIZE(icons))) {
     RECT icon = pill;
@@ -2568,16 +2569,18 @@ int CardRank(SettingsUiLoc::SettingsCard card) {
     return 25;
   case SettingsUiLoc::SettingsCard::GameOverlay:
     return 26;
-  case SettingsUiLoc::SettingsCard::Behavior:
+  case SettingsUiLoc::SettingsCard::Events:
     return 27;
-  case SettingsUiLoc::SettingsCard::Animations:
+  case SettingsUiLoc::SettingsCard::Behavior:
     return 28;
-  case SettingsUiLoc::SettingsCard::Indicators:
+  case SettingsUiLoc::SettingsCard::Animations:
     return 29;
-  case SettingsUiLoc::SettingsCard::Shortcuts:
+  case SettingsUiLoc::SettingsCard::Indicators:
     return 30;
-  case SettingsUiLoc::SettingsCard::General:
+  case SettingsUiLoc::SettingsCard::Shortcuts:
     return 31;
+  case SettingsUiLoc::SettingsCard::General:
+    return 32;
   default: {
     const SettingsUiLoc::SettingsCard unhandled = card;
     (void)unhandled;
@@ -2680,6 +2683,9 @@ SettingsUiLoc::SettingsCard CardForKey(const wchar_t* key, SettingGroup group) {
   if (KeyPrefix(key, L"Modules.GameOverlay")) {
     return SettingsUiLoc::SettingsCard::GameOverlay;
   }
+  if (KeyPrefix(key, L"Events.")) {
+    return SettingsUiLoc::SettingsCard::Events;
+  }
   switch (group) {
   case SettingGroup::Appearance:
     return SettingsUiLoc::SettingsCard::Appearance;
@@ -2697,6 +2703,8 @@ SettingsUiLoc::SettingsCard CardForKey(const wchar_t* key, SettingGroup group) {
     return SettingsUiLoc::SettingsCard::ThemeLook;
   case SettingGroup::Modules:
     return SettingsUiLoc::SettingsCard::Media;
+  case SettingGroup::Events:
+    return SettingsUiLoc::SettingsCard::Events;
   case SettingGroup::Runtime:
     return SettingsUiLoc::SettingsCard::General;
   default: {
@@ -4511,6 +4519,8 @@ bool SettingsDialogSelfTestImpl() {
         L"like bridge card");
   check(CardForKey(L"Modules.MediaLikeBridgePort", SettingGroup::Modules) == SettingsUiLoc::SettingsCard::Media,
         L"like bridge port card");
+  check(CardForKey(L"Events.NewYear", SettingGroup::Events) == SettingsUiLoc::SettingsCard::Events,
+        L"new year card");
   check(CardForKey(L"Modules.Notifications", SettingGroup::Modules) == SettingsUiLoc::SettingsCard::DoNotDisturb,
         L"notifications card");
   check(CardForKey(L"Modules.MessengerApps", SettingGroup::Modules) == SettingsUiLoc::SettingsCard::DoNotDisturb,

@@ -75,12 +75,12 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"; LicenseFile: ".
 
 [CustomMessages]
 english.UpgradeWelcomeTitle=Update {#MyAppNameShort}
-english.UpgradeWelcomeBody=Setup detected an existing installation of {#MyAppName}.%n%nInstalled version: %1%nThis package: {#MyAppVersion}%n%nThe old program files and shortcuts will be removed and replaced with this version in the same folder. Your settings, runtime data, and logs are kept.%n%nClick Next to continue.
+english.UpgradeWelcomeBody=Setup detected an existing installation of {#MyAppName}.%n%nInstalled version: %1%nThis package: {#MyAppVersion}%n%nThe old program files will be replaced with this version in the same folder. Desktop shortcuts stay where they are. Your settings, runtime data, and logs are kept.%n%nClick Next to continue.
 english.UpgradeReady=Setup is ready to update {#MyAppName} to version {#MyAppVersion}.
 english.UpgradeButton=&Update
 english.UpgradeStatus=Updating {#MyAppNameShort}…
 english.ClosingApp=Closing {#MyAppNameShort} so files can be replaced…
-english.RemovingOld=Removing files and shortcuts from the previous installation…
+english.RemovingOld=Removing leftover files from the previous installation…
 english.AutostartTask=Start with Windows
 english.AutostartGroup=Startup:
 english.SettingsShortcut=Settings
@@ -90,12 +90,12 @@ english.UninstallWipeData=Also delete my settings and user data
 english.UninstallConfirm=&Uninstall
 
 ukrainian.UpgradeWelcomeTitle=Оновлення {#MyAppNameShort}
-ukrainian.UpgradeWelcomeBody=Програма встановлення виявила наявну інсталяцію {#MyAppName}.%n%nВстановлена версія: %1%nЦей пакет: {#MyAppVersion}%n%nСтарі файли програми та ярлики буде видалено й замінено цією версією в тій самій теці. Налаштування, робочі дані та журнали збережуться.%n%nНатисніть «Далі», щоб продовжити.
+ukrainian.UpgradeWelcomeBody=Програма встановлення виявила наявну інсталяцію {#MyAppName}.%n%nВстановлена версія: %1%nЦей пакет: {#MyAppVersion}%n%nСтарі файли програми буде замінено цією версією в тій самій теці. Ярлики на робочому столі залишаться на своїх місцях. Налаштування, робочі дані та журнали збережуться.%n%nНатисніть «Далі», щоб продовжити.
 ukrainian.UpgradeReady=Готово оновити {#MyAppName} до версії {#MyAppVersion}.
 ukrainian.UpgradeButton=&Оновити
 ukrainian.UpgradeStatus=Оновлення {#MyAppNameShort}…
 ukrainian.ClosingApp=Закриття {#MyAppNameShort}, щоб замінити файли…
-ukrainian.RemovingOld=Видалення файлів і ярликів попередньої інсталяції…
+ukrainian.RemovingOld=Видалення застарілих файлів попередньої інсталяції…
 ukrainian.AutostartTask=Запускати разом із Windows
 ukrainian.AutostartGroup=Автозапуск:
 ukrainian.SettingsShortcut=Налаштування
@@ -105,12 +105,12 @@ ukrainian.UninstallWipeData=Також видалити мої налаштув�
 ukrainian.UninstallConfirm=&Видалити
 
 russian.UpgradeWelcomeTitle=Обновление {#MyAppNameShort}
-russian.UpgradeWelcomeBody=Программа установки обнаружила уже установленную копию {#MyAppName}.%n%nУстановленная версия: %1%nЭтот пакет: {#MyAppVersion}%n%nСтарые файлы программы и ярлыки будут удалены и заменены этой версией в той же папке. Настройки, рабочие данные и журналы сохранятся.%n%nНажмите «Далее», чтобы продолжить.
+russian.UpgradeWelcomeBody=Программа установки обнаружила уже установленную копию {#MyAppName}.%n%nУстановленная версия: %1%nЭтот пакет: {#MyAppVersion}%n%nСтарые файлы программы будут заменены этой версией в той же папке. Ярлыки на рабочем столе останутся на своих местах. Настройки, рабочие данные и журналы сохранятся.%n%nНажмите «Далее», чтобы продолжить.
 russian.UpgradeReady=Готово обновить {#MyAppName} до версии {#MyAppVersion}.
 russian.UpgradeButton=&Обновить
 russian.UpgradeStatus=Обновление {#MyAppNameShort}…
 russian.ClosingApp=Закрытие {#MyAppNameShort}, чтобы заменить файлы…
-russian.RemovingOld=Удаление файлов и ярлыков предыдущей установки…
+russian.RemovingOld=Удаление устаревших файлов предыдущей установки…
 russian.AutostartTask=Запускать вместе с Windows
 russian.AutostartGroup=Автозапуск:
 russian.SettingsShortcut=Настройки
@@ -124,10 +124,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "autostart"; Description: "{cm:AutostartTask}"; GroupDescription: "{cm:AutostartGroup}"; Flags: unchecked
 
 [InstallDelete]
-; This Start-menu folder belongs to the product; [Icons] recreates the current shortcuts.
+; Start-menu folder belongs to the product; [Icons] recreates those shortcuts.
+; Desktop .lnk files are not deleted: Windows Explorer keeps icon positions only
+; when the same shortcut file stays in place (including OneDrive-redirected desktops).
 Type: filesandordirs; Name: "{userprograms}\{#MyAppNameShort}"
-Type: files; Name: "{userdesktop}\{#MyAppNameShort}.lnk"
-Type: files; Name: "{commondesktop}\{#MyAppNameShort}.lnk"
 
 [Files]
 Source: "..\build\Release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
@@ -142,7 +142,7 @@ Source: "..\RELEASE_NOTES.md"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{group}\{#MyAppNameShort}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
 Name: "{group}\{cm:SettingsShortcut}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--settings"; WorkingDir: "{app}"
 Name: "{group}\{cm:UninstallProgram,{#MyAppNameShort}}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#MyAppNameShort}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autodesktop}\{#MyAppNameShort}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon; Check: NeedDesktopIcon
 
 [Registry]
 ; Same value name as app\autostart.cpp (DynamicIslandLux).
@@ -193,6 +193,80 @@ begin
   if not RegQueryStringValue(HKEY_CURRENT_USER, UninstallRegKey, 'DisplayVersion', Result) then
     RegQueryStringValue(HKEY_LOCAL_MACHINE, UninstallRegKey, 'DisplayVersion', Result);
   Result := Trim(Result);
+end;
+
+function DesktopShortcutPath(const Folder: String): String;
+begin
+  Result := ExpandConstant(Folder) + '\{#MyAppNameShort}.lnk';
+end;
+
+function DesktopShortcutExists: Boolean;
+begin
+  Result := FileExists(DesktopShortcutPath('{userdesktop}')) or
+            FileExists(DesktopShortcutPath('{commondesktop}')) or
+            FileExists(DesktopShortcutPath('{autodesktop}'));
+end;
+
+function NeedDesktopIcon: Boolean;
+begin
+  Result := (not GIsUpgrade) and (not DesktopShortcutExists);
+end;
+
+procedure UpdateDesktopShortcutFile(const Path: String);
+var
+  Shell: Variant;
+  Link: Variant;
+begin
+  if not FileExists(Path) then
+    Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Link := Shell.CreateShortcut(Path);
+    Link.TargetPath := ExpandConstant('{app}\{#MyAppExeName}');
+    Link.WorkingDirectory := ExpandConstant('{app}');
+    Link.IconLocation := ExpandConstant('{app}\{#MyAppExeName}') + ',0';
+    Link.Save;
+  except
+  end;
+end;
+
+procedure PreserveDesktopShortcutsInFolder(const Folder: String);
+var
+  FindRec: TFindRec;
+  Path: String;
+  Shell: Variant;
+  Link: Variant;
+  TargetName: String;
+begin
+  if (Folder = '') or (not DirExists(Folder)) then
+    Exit;
+  if FindFirst(AddBackslash(Folder) + '*.lnk', FindRec) then
+  try
+    repeat
+      Path := AddBackslash(Folder) + FindRec.Name;
+      try
+        Shell := CreateOleObject('WScript.Shell');
+        Link := Shell.CreateShortcut(Path);
+        TargetName := ExtractFileName(Link.TargetPath);
+        if CompareText(TargetName, '{#MyAppExeName}') = 0 then
+          UpdateDesktopShortcutFile(Path);
+      except
+      end;
+    until not FindNext(FindRec);
+  finally
+    FindClose(FindRec);
+  end;
+end;
+
+procedure PreserveDesktopShortcuts;
+begin
+  { Update existing .lnk files in place, including renamed shortcuts and OneDrive desktops. }
+  UpdateDesktopShortcutFile(DesktopShortcutPath('{userdesktop}'));
+  UpdateDesktopShortcutFile(DesktopShortcutPath('{commondesktop}'));
+  UpdateDesktopShortcutFile(DesktopShortcutPath('{autodesktop}'));
+  PreserveDesktopShortcutsInFolder(ExpandConstant('{userdesktop}'));
+  PreserveDesktopShortcutsInFolder(ExpandConstant('{commondesktop}'));
+  PreserveDesktopShortcutsInFolder(ExpandConstant('{autodesktop}'));
 end;
 
 function DetectUpgrade: Boolean;
@@ -360,6 +434,7 @@ begin
     (CompareText(Name, 'LICENSE-MIT') = 0) or
     (CompareText(Name, 'NOTICE') = 0) or
     (CompareText(Name, 'INSTALL.txt') = 0) or
+    (CompareText(Name, 'PRIVACY.md') = 0) or
     (CompareText(Name, 'RELEASE_NOTES.md') = 0);
 end;
 
@@ -419,6 +494,12 @@ var
   ResultCode: Integer;
   Ie4uinit: String;
 begin
+  { Clearing the icon cache can reshuffle desktop icon cells. Skip it on upgrade. }
+  if GIsUpgrade then
+  begin
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, 0, 0);
+    Exit;
+  end;
   Ie4uinit := ExpandConstant('{sys}\ie4uinit.exe');
   if FileExists(Ie4uinit) then
   begin
@@ -447,6 +528,7 @@ begin
     if GIsUpgrade then
       WizardForm.StatusLabel.Caption := CustomMessage('RemovingOld');
     RemoveObsoleteInstallFiles;
+    PreserveDesktopShortcuts;
     EnsureAppLanguageFromWizard;
     RefreshShellIcons;
   end;

@@ -9,7 +9,7 @@
 // CMake always overrides this with project(VERSION). The literal is only for
 // clangd / IDEs that parse the header without the build flag.
 #ifndef LUX_APP_VERSION_STR
-#define LUX_APP_VERSION_STR "1.2.7"
+#define LUX_APP_VERSION_STR "1.2.9"
 #endif
 #define LUX_WIDEN_HELPER(x) L##x
 #define LUX_WIDEN(x) LUX_WIDEN_HELPER(x)
@@ -30,6 +30,7 @@ enum class SettingGroup {
   General,
   Shortcuts,
   Modules,
+  Events,
   Indicators,
   Runtime,
 };
@@ -360,6 +361,7 @@ inline constexpr SettingDef kSettingSchema[] = {
     {L"Modules.NotificationRespectDnD", SettingType::Bool, SettingGroup::Modules, L"1", 0, 1,
      nullptr, 0},
     {L"Modules.Notifications", SettingType::Bool, SettingGroup::Modules, L"1", 0, 1, nullptr, 0},
+    {L"Events.NewYear", SettingType::Bool, SettingGroup::Events, L"1", 0, 1, nullptr, 0},
     {L"Modules.MessengerApps", SettingType::String, SettingGroup::Modules,
      L"telegram,discord,whatsapp,viber,slack,teams,signal,skype,messenger,mail,outlook,thunderbird",
      0, 0, nullptr, 0},

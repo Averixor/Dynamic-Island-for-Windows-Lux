@@ -39,6 +39,7 @@ enum class SettingsCard {
   QuickLookup,
   FileTray,
   GameOverlay,
+  Events,
   Appearance,
   Placement,
   Rendering,
@@ -184,6 +185,8 @@ inline const wchar_t* GroupTitle(Lang lang, SettingGroup g) {
     return Pick(lang, L"Shortcuts", L"Гарячі клавіші", L"Горячие клавиши");
   case SettingGroup::Modules:
     return Pick(lang, L"Modules", L"Модулі", L"Модули");
+  case SettingGroup::Events:
+    return Pick(lang, L"New Year", L"Новий рік", L"Новый год");
   case SettingGroup::Indicators:
     return Pick(lang, L"Indicators", L"Індикатори", L"Индикаторы");
   case SettingGroup::Runtime:
@@ -409,6 +412,9 @@ inline const wchar_t* SettingLabel(Lang lang, const wchar_t* key) {
   }
   if (wcscmp(key, L"Modules.Notifications") == 0) {
     return Pick(lang, L"Windows notifications", L"Сповіщення Windows", L"Уведомления Windows");
+  }
+  if (wcscmp(key, L"Events.NewYear") == 0) {
+    return Pick(lang, L"New Year on the island", L"Новий рік на острові", L"Новый год на острове");
   }
   if (wcscmp(key, L"Modules.MessengerApps") == 0) {
     return Pick(lang, L"Messenger apps (comma-separated)", L"Месенджери (через кому)",
@@ -972,6 +978,8 @@ inline const wchar_t* CardTitle(Lang lang, SettingsCard card) {
     return Pick(lang, L"File tray", L"Лоток файлів", L"Лоток файлов");
   case SettingsCard::GameOverlay:
     return Pick(lang, L"Game overlay", L"Ігровий оверлей", L"Игровой оверлей");
+  case SettingsCard::Events:
+    return GroupTitle(lang, SettingGroup::Events);
   case SettingsCard::Appearance:
     return Pick(lang, L"Size and shape", L"Розмір і форма", L"Размер и форма");
   case SettingsCard::Placement:

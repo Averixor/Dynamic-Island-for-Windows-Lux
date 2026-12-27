@@ -13,7 +13,7 @@
 -D_HAS_NODISCARD=1
 -D_NODISCARD=[[nodiscard]]
 -DLUX_CLANGD_TU=1
--DLUX_APP_VERSION_STR="1.2.7"
+-DLUX_APP_VERSION_STR="1.2.9"
 -include
 lux_clangd_defs.h
 -Iapp
