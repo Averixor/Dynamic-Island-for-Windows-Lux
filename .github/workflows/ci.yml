@@ -19,15 +19,12 @@ jobs:
       - name: Build Release
         run: cmake --build build --config Release
 
-      - name: JSON self-test
-        shell: pwsh
-        run: |
-          & './build/Release/Dynamic Island Lux.exe' --test-json
+      - name: Schema coverage and generated help
+        run: python scripts/_gen_setting_help.py --check
 
-      - name: Smoke without workers
+      - name: JSON self-test and four smoke checks
         shell: pwsh
-        run: |
-          & './build/Release/Dynamic Island Lux.exe' --smoke-test --no-workers
+        run: ./scripts/test-app.ps1
 
       - name: Validate YouTube bridge extension
         shell: pwsh

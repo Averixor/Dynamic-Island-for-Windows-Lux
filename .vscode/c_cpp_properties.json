@@ -6,7 +6,6 @@
       "compileCommands": "${workspaceFolder}/build/compile_commands.json",
       "includePath": [
         "${workspaceFolder}/app",
-        "${workspaceFolder}/.clangd-support",
         "${env:WindowsSdkDir}/Include/${env:WindowsSDKVersion}/cppwinrt",
         "${env:WindowsSdkDir}/Include/${env:WindowsSDKVersion}/um",
         "${env:WindowsSdkDir}/Include/${env:WindowsSDKVersion}/shared",
@@ -19,8 +18,7 @@
         "NOMINMAX",
         "WIN32_LEAN_AND_MEAN",
         "_CRT_SECURE_NO_WARNINGS",
-        "_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS",
-        "LUX_APP_VERSION_STR=\"1.2.1\""
+        "_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS"
       ],
       "windowsSdkVersion": "10.0.26100.0",
       "compilerPath": "cl.exe",

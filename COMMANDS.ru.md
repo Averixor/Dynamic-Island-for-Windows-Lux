@@ -1,6 +1,6 @@
 # Dynamic Island Lux · команды PowerShell
 
-Команды рассчитаны на Windows x64 и проект в `D:\Projects\Dynamic-Island-for-Windows-Lux-main`. Сам остров собирается из `app` через CMake и MSVC. Файл `.csproj` в корне запускает другой проект. Все примеры ниже выполняй из корня репозитория.
+Команды рассчитаны на Windows x64. Остров собирается из `app` через CMake и MSVC. Все примеры ниже выполняй из корня репозитория (в терминале, открытом в папке проекта).
 
 ## Быстрая сборка установщика и Portable
 
@@ -17,16 +17,12 @@
 Скопируй весь блок. Он загружает функцию `Build-Lux`, проверяет код завершения каждого шага и открывает папку с готовым установщиком. Установка запускается отдельно. Если запущена именно копия из `build\Release`, закрой её перед сборкой, чтобы освободить EXE.
 
 ```powershell
-Set-Location 'D:\Projects\Dynamic-Island-for-Windows-Lux-main'
 . .\scripts\LuxBuild.ps1
 Build-Lux
 $exe = Join-Path $PWD 'build\Release\Dynamic Island Lux.exe'
 $version = (Get-Item -LiteralPath $exe -ErrorAction Stop).VersionInfo.FileVersion
-foreach ($check in '--test-json', '--smoke-test --no-workers', '--smoke-test', '--smoke-test --backdrop=blur', '--smoke-test --backdrop=acrylic') {
-    $p = Start-Process -FilePath $exe -ArgumentList $check -Wait -PassThru -WindowStyle Hidden
-    Write-Output "$check -> $($p.ExitCode)"
-    if ($p.ExitCode -ne 0) { throw "Failed $check" }
-}
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-app.ps1 -Path $exe
+if ($LASTEXITCODE) { throw 'Application checks failed' }
 
 .\scripts\make-installer.bat
 if ($LASTEXITCODE) { throw 'Installer build failed' }
@@ -54,7 +50,6 @@ Start-Process -FilePath $setup
 Загрузи `Build-Lux` из `scripts\LuxBuild.ps1` один раз в каждом новом окне PowerShell. В начале второй строки стоят две точки с пробелом между ними. Первая загружает функцию в текущую сессию.
 
 ```powershell
-Set-Location 'D:\Projects\Dynamic-Island-for-Windows-Lux-main'
 . .\scripts\LuxBuild.ps1
 Build-Lux
 ```
@@ -66,7 +61,7 @@ Build-Lux
 | `Build-Lux -Debug` | Отладочный EXE в `build\Debug` |
 | `Build-Lux -Debug -Clean` | Полная пересборка Debug |
 
-Функция ищет CMake в кэше проекта, затем в PATH и в стандартном каталоге Visual Studio 2022 Build Tools. Она выполняет явную конфигурацию `cmake -S app -B build -G 'Visual Studio 17 2022' -A x64`, затем сборку `cmake --build build --config Release --parallel 4` или её вариант для Debug. При ошибке или расхождении версий функция прерывает выполнение.
+Функция ищет CMake в кэше проекта, PATH, стандартных каталогах и через `vswhere.exe`. Генератор выбирается по версии Visual Studio (2022 или 2026; для 2026 требуется CMake 4.2+). При переходе между генераторами переименуй или удали старую папку `build`. При ошибке или расхождении версий функция прерывает выполнение.
 
 `Build-Lux` компилирует текущий номер из `app\CMakeLists.txt`. Для следующей версии запускай `.\scripts\build-release.bat`.
 
@@ -90,8 +85,6 @@ $cmake = (Select-String '^CMAKE_COMMAND:INTERNAL=' '.\build\CMakeCache.txt').Lin
 Только если хочешь удалить результаты Release и оставить кэш CMake, выполни следующий блок. Для обычной работы достаточно `Build-Lux`. Для очистки с последующей сборкой есть `Build-Lux -Clean`.
 
 ```powershell
-& $cmake -S app -B build -G 'Visual Studio 17 2022' -A x64
-if ($LASTEXITCODE) { throw 'CMake configure failed' }
 & $cmake --build build --config Release --target clean
 if ($LASTEXITCODE) { throw 'Clean failed' }
 ```
@@ -190,7 +183,6 @@ Test-LuxRun '--smoke-test --backdrop=solid --smoke-timeout-ms=15000'
 Выполни блок целиком в PowerShell. При ошибке конфигурации, сборки или несовпадении версий выполнение остановится до запуска Inno Setup. Полный цикл с тестами приведён в разделе 1.
 
 ```powershell
-Set-Location 'D:\Projects\Dynamic-Island-for-Windows-Lux-main'
 . .\scripts\LuxBuild.ps1
 Build-Lux
 $exe = Join-Path $PWD 'build\Release\Dynamic Island Lux.exe'

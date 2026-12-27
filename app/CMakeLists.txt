@@ -43,7 +43,13 @@ add_executable(DynamicIslandLux WIN32
   "${CMAKE_CURRENT_BINARY_DIR}/resources.gen.rc"
 )
 
-target_include_directories(DynamicIslandLux PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+include(cmake/SettingsReadCoverage.cmake)
+lux_settings_read_coverage("${CMAKE_CURRENT_SOURCE_DIR}/island.cpp"
+                           "${CMAKE_CURRENT_BINARY_DIR}/settings_read_keys.gen.h")
+target_include_directories(DynamicIslandLux PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}
+  ${CMAKE_CURRENT_BINARY_DIR}
+)
 
 target_compile_definitions(DynamicIslandLux PRIVATE
   UNICODE
@@ -71,10 +77,9 @@ if(MSVC)
     $<$<CONFIG:Release>:/O2>
     $<$<CONFIG:Release>:/Zi>
   )
-  # Legacy overlay TUs: keep /W3 until warning cleanup is complete.
+  # Scaffold overlay: keep /W3 until warning cleanup is complete.
   set_source_files_properties(
     lux_overlay.cpp
-    island.cpp
     PROPERTIES COMPILE_OPTIONS "/W3"
   )
   set_property(TARGET DynamicIslandLux PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

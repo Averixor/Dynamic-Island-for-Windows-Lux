@@ -13,6 +13,7 @@
 #include "settings_store.h"
 #include "settings_theme.h"
 #include "settings_ui_loc.h"
+#include "settings_read_keys.gen.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -4450,6 +4451,21 @@ bool SettingsDialogSelfTestImpl() {
     if (def.group == SettingGroup::Runtime) {
       continue;
     }
+    // Autostart is owned by main.cpp; app.version by SettingsStore/CMake.
+    bool consumed = wcscmp(def.key, L"General.LaunchAtStartup") == 0 ||
+                    wcscmp(def.key, L"app.version") == 0;
+    for (const wchar_t* readKey : kIslandReadKeys) {
+      if (wcscmp(def.key, readKey) == 0) {
+        consumed = true;
+        break;
+      }
+    }
+    if (!consumed) {
+      wchar_t detail[192] = {};
+      swprintf_s(detail, L"missing LoadSettings consumer for %s", def.key);
+      ReportSettingsSelfTest(detail);
+      failed = true;
+    }
     check(CardRank(CardForKey(def.key, def.group)) < 100, def.key);
     for (SettingsUiLoc::Lang lang : langs) {
       const wchar_t* label = SettingsUiLoc::SettingLabel(lang, def.key);
@@ -4460,7 +4476,7 @@ bool SettingsDialogSelfTestImpl() {
         failed = true;
       }
       const wchar_t* help = SettingsUiLoc::SettingHelp(lang, def.key);
-      if (!help || !help[0] || wcscmp(help, L"No description yet.") == 0) {
+      if (!help || !help[0] || wcscmp(help, SettingsUiLoc::SettingHelp(lang, L"__missing_setting__")) == 0) {
         wchar_t detail[192] = {};
         swprintf_s(detail, L"missing help %s", def.key);
         ReportSettingsSelfTest(detail);

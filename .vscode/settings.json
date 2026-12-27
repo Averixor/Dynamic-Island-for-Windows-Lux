@@ -12,8 +12,7 @@
     ".clang-format": "yaml",
     ".clangd": "yaml",
     "LICENSE": "plaintext",
-    "INSTALL.txt": "plaintext",
-    "**/.clangd-support/**": "cpp"
+    "INSTALL.txt": "plaintext"
   },
   "yaml.schemas": {
     "https://json.schemastore.org/clangd.json": ".__clangd_schema_disabled__",
@@ -92,7 +91,7 @@
   "[plaintext]": {
     "editor.wordWrap": "on"
   },
-  "cmake.sourceDirectory": "D:/Projects/Dynamic-Island-for-Windows-Lux-main/app",
+  "cmake.sourceDirectory": "${workspaceFolder}/app",
   "clangd.onConfigChanged": "restart",
   "clangd.arguments": [
     "--header-insertion=never",

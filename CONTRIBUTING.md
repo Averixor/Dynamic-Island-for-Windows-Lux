@@ -9,7 +9,8 @@ Any new key must:
 1. Be added to `kSettingSchema` (type, default, group, enums if needed).
 2. Be read in `island.cpp` `LoadSettings()` **only** via `AppSettingGetInt` / `GetStringSettingCopy` (→ SettingsStore), never hard-coded `?? 1`.
 3. Get EN/UK/RU labels in `app/settings_ui_loc.h` (`SettingLabel` / enum labels). Dialog rows are schema-driven — do not add one-off controls that bypass the schema.
-4. Treat OS-backed toggles specially when needed (example: `General.LaunchAtStartup` ↔ `app/autostart.*` / HKCU Run).
+4. Get EN/UK/RU help in `scripts/_gen_setting_help.py`; regenerate with `python scripts/_gen_setting_help.py`. CI checks the generated file and labels. `--test-json` checks the generated loader key inventory and translated labels/help. If a consumer changes location, update `app/cmake/SettingsReadCoverage.cmake`.
+5. Treat OS-backed toggles specially when needed (example: `General.LaunchAtStartup` ↔ `app/autostart.*` / HKCU Run).
 
 If the dialog and `LoadSettings` disagree, the schema was skipped.
 
