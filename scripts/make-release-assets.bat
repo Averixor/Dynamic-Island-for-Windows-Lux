@@ -35,7 +35,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0_check-version.ps1" -P
 if errorlevel 1 exit /b 1
 
 REM --- 3. Безопасная очистка выходной директории ---
-set "FILES_TO_COPY=LICENSE LICENSE-MIT NOTICE INSTALL.txt RELEASE_NOTES.md"
+set "FILES_TO_COPY=LICENSE LICENSE-MIT NOTICE INSTALL.txt PRIVACY.md RELEASE_NOTES.md"
 for %%F in (%FILES_TO_COPY%) do (
     if not exist "%%F" (
         echo ERROR: Required file %%F not found.
@@ -60,6 +60,12 @@ if not exist "%OUT%" (
     echo ERROR: Could not create %OUT%
     exit /b 1
 )
+
+REM --- 3b. Authenticode (optional; required only when LUX_SIGN_REQUIRED=1) ---
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0_sign.ps1" -Path "%EXE%"
+set "SIGN_RC=%ERRORLEVEL%"
+if %SIGN_RC% GEQ 3 exit /b %SIGN_RC%
+if %SIGN_RC% EQU 1 exit /b 1
 
 REM --- 4. Копирование файлов с проверкой ---
 for %%F in (%FILES_TO_COPY%) do (

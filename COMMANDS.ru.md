@@ -206,6 +206,17 @@ Get-Item -LiteralPath $setup -ErrorAction Stop | Select-Object FullName, LastWri
 | `.\scripts\make-release-assets.bat` | **Удалить и пересоздать папку текущей версии в dist**. Скопировать Release в Portable, подготовить документы и хеши, вызвать сборку установщика. Предварительно собери Release |
 | `.\scripts\build-release.bat` | Автоматически повысить номер и собрать новый комплект с тестами |
 | `.\scripts\release.bat` | Проверить ветку main, изменения отслеживаемых файлов, отсутствие тега и наличие версии в RELEASE_NOTES.md. Заново собрать уже зафиксированную версию без повторного повышения. Команды создания и отправки тега только выводятся |
+| `.\scripts\_sign.ps1` | Authenticode (`signtool`). Без сертификата УЦ упаковка **не** подписывает файлы (exit 2). SmartScreen на загрузках с GitHub от этого не исчезает |
+
+Подпись не вшивается «ключом в исходники». Нужен сертификат code signing, выпущенный УЦ (Azure Trusted Signing, OV/EV, SignPath OSS). Перед упаковкой:
+
+```powershell
+$env:LUX_PFX_PATH = 'D:\secrets\averixor-codesign.pfx'   # реальный файл, не пример
+$env:LUX_PFX_PASSWORD = 'пароль_от_pfx'
+$env:LUX_SIGN_REQUIRED = '1'
+```
+
+Либо `LUX_SIGN_THUMBPRINT` для сертификата в `Cert:\CurrentUser\My`. Файлы `.pfx` в git не класть. Подробности: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Перед публикацией проверь описание изменений в `RELEASE_NOTES.md`. Версию приложения, Portable и установщика можно сверить следующими командами.
 

@@ -1,0 +1,173 @@
+# Tag / manual packaging on GitHub-hosted windows-latest (SignPath OSS requires hosted runners).
+# SignPath steps run only after SIGNPATH_ORGANIZATION_ID is set. Until then this workflow
+# produces the same unsigned installer + portable as a local scripts\make-release-assets.bat.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: ver
+        shell: pwsh
+        run: |
+          $cmake = Get-Content -LiteralPath app/CMakeLists.txt -Raw
+          $m = [regex]::Match($cmake, 'project\(DynamicIslandLux VERSION (\d+\.\d+\.\d+)')
+          if (-not $m.Success) { throw 'Could not parse project VERSION' }
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "version=$($m.Groups[1].Value)"
+
+      - name: Configure
+        run: cmake -S app -B build -A x64
+
+      - name: Build Release
+        run: cmake --build build --config Release
+
+      - name: Schema coverage and generated help
+        run: python scripts/_gen_setting_help.py --check
+
+      - name: JSON self-test and four smoke checks
+        shell: pwsh
+        run: ./scripts/test-app.ps1
+
+      - name: Prepare installer compiler
+        shell: pwsh
+        run: |
+          $installed = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if (!$installed) {
+            $installed = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue
+          }
+          if (!$installed) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Stage unsigned app exe
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force unsigned-app | Out-Null
+          Copy-Item -LiteralPath 'build/Release/Dynamic Island Lux.exe' -Destination 'unsigned-app/Dynamic Island Lux.exe'
+
+      - name: Upload unsigned app
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        id: upload-app
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-app
+          path: unsigned-app/Dynamic Island Lux.exe
+          if-no-files-found: error
+
+      - name: Sign app with SignPath
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG != '' && vars.SIGNPATH_PROJECT_SLUG || 'dynamic-island-lux' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG != '' && vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: app
+          github-artifact-id: ${{ steps.upload-app.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-app
+          parameters: |
+            version: ${{ steps.ver.outputs.version }}
+
+      - name: Use signed app exe
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        shell: pwsh
+        run: |
+          $signed = Get-ChildItem -LiteralPath signed-app -Filter '*.exe' -Recurse | Select-Object -First 1
+          if (-not $signed) { throw 'SignPath returned no signed exe' }
+          Copy-Item -LiteralPath $signed.FullName -Destination 'build/Release/Dynamic Island Lux.exe' -Force
+
+      - name: Package portable and installer
+        shell: pwsh
+        run: |
+          $env:LUX_REQUIRE_INSTALLER = '1'
+          cmd.exe /d /c scripts\make-release-assets.bat
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Stage unsigned installer
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        shell: pwsh
+        run: |
+          $v = '${{ steps.ver.outputs.version }}'
+          New-Item -ItemType Directory -Force unsigned-installer | Out-Null
+          Copy-Item -LiteralPath "dist/v$v/DynamicIslandLux-$v.exe" -Destination "unsigned-installer/DynamicIslandLux-$v.exe"
+
+      - name: Upload unsigned installer
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        id: upload-installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-installer
+          path: unsigned-installer/*.exe
+          if-no-files-found: error
+
+      - name: Sign installer with SignPath
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG != '' && vars.SIGNPATH_PROJECT_SLUG || 'dynamic-island-lux' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG != '' && vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.upload-installer.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-installer
+          parameters: |
+            version: ${{ steps.ver.outputs.version }}
+
+      - name: Replace installer and rewrite SHA256SUMS
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        shell: pwsh
+        run: |
+          $v = '${{ steps.ver.outputs.version }}'
+          $out = "dist/v$v"
+          $signed = Get-ChildItem -LiteralPath signed-installer -Filter '*.exe' -Recurse | Select-Object -First 1
+          if (-not $signed) { throw 'SignPath returned no signed installer' }
+          Copy-Item -LiteralPath $signed.FullName -Destination "$out/DynamicIslandLux-$v.exe" -Force
+          $portable = Get-Item -LiteralPath "$out/DynamicIslandLux-Portable-$v.exe"
+          $setup = Get-Item -LiteralPath "$out/DynamicIslandLux-$v.exe"
+          $lines = @(
+            ('{0}  {1}' -f (Get-FileHash -LiteralPath $portable.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $portable.Name),
+            ('{0}  {1}' -f (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $setup.Name)
+          )
+          [IO.File]::WriteAllText((Join-Path $out 'SHA256SUMS.txt'), ($lines -join "`n") + "`n")
+
+      - name: Upload dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: dist/v*/*
+          if-no-files-found: error
+
+      - name: Attach to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $v = '${{ steps.ver.outputs.version }}'
+          if ($tag -ne "v$v") { throw "Tag $tag does not match CMake VERSION $v" }
+          $files = @(Get-ChildItem -LiteralPath "dist/v$v" | ForEach-Object { $_.FullName })
+          gh release view $tag
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+          } else {
+            gh release create $tag @files --title "Dynamic Island Lux $tag" --notes-file RELEASE_NOTES.md
+          }

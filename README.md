@@ -7,7 +7,8 @@ Living pill overlay for Windows 10 / 11, inspired by the iPhone Dynamic Island. 
 
 **Published release:** [Latest release](https://github.com/Averixor/Dynamic-Island-for-Windows-Lux/releases/latest). Local builds may have a newer version.
 
-**License:** [GPL-3.0-only](LICENSE)
+**License:** [GPL-3.0-only](LICENSE)  
+**Privacy:** [PRIVACY.md](PRIVACY.md) · **Security:** [SECURITY.md](SECURITY.md)  
 **Issues:** [github.com/Averixor/Dynamic-Island-for-Windows-Lux/issues](https://github.com/Averixor/Dynamic-Island-for-Windows-Lux/issues)
 
 ### Names
@@ -41,7 +42,7 @@ To update an existing install, run a newer installer exe — the wizard detects 
 2. Put it somewhere permanent that is **not** the installer folder (`%LOCALAPPDATA%\DynamicIslandLux\`). Setup owns that directory. Example: `%USERPROFILE%\Apps\DynamicIslandLux\`.
 3. Run it. Optional: enable autostart in Settings.
 
-More detail: [INSTALL.txt](INSTALL.txt).
+More detail: [INSTALL.txt](INSTALL.txt). Downloads from GitHub are **not** Authenticode-signed yet (see [Code signing](#code-signing)).
 
 ---
 
@@ -91,7 +92,7 @@ Created on first launch:
 | `%AppData%\DynamicIslandLux\ytmdesktop_v2_token.txt` | YTMDesktop Companion token (after approval) |
 | `%LocalAppData%\DynamicIslandLux\logs\lux.log` | Rotating log |
 
-Weather, lyrics, and Quick Lookup send the city or the query you type to third-party services (wttr.in, lrclib.net, dictionaryapi.dev, Wikipedia, Wiktionary). A blank weather city uses IP geolocation only when “Allow IP-based weather when city is blank” is enabled. Uninstall removes the app and autostart; settings/logs stay unless you opt in to delete user data. Track and city lines are written to the log only at Debug level.
+Weather, lyrics, and Quick Lookup send the city or the query you type to third-party services (wttr.in, lrclib.net, dictionaryapi.dev, Wikipedia, Wiktionary). A blank weather city uses IP geolocation only when “Allow IP-based weather when city is blank” is enabled. Full list of hosts and fields: [PRIVACY.md](PRIVACY.md). Uninstall removes the app and autostart; settings/logs stay unless you opt in to delete user data. Track and city lines are written to the log only at Debug level.
 
 ---
 
@@ -101,6 +102,21 @@ Weather, lyrics, and Quick Lookup send the city or the query you type to third-p
 - **Like/Dislike** only targets the app that owns the current SMTC session; some players expose Like but not Dislike.
 - **Dual-monitor soak** and some multi-display edge cases are still best verified manually (see [app/README.md](app/README.md)).
 - **Autostart** can be blocked by Group Policy or Task Manager “Disable”; StalePath rewrites only when *this* exe starts.
+- **SmartScreen** (“Windows protected your PC”) on GitHub downloads is expected while the release exe is unsigned. More info → Run anyway. See [Code signing](#code-signing).
+
+---
+
+## Code signing
+
+Current **GitHub Release** installers and portable builds are **unsigned**. Windows SmartScreen may block them. That is not a virus; Authenticode is missing.
+
+This project **intends** to use [SignPath Foundation](https://signpath.org/) free open-source signing once the application is approved. Until then:
+
+- Do **not** assume a download is signed by SignPath.
+- Publisher in file Properties stays empty / unknown.
+- Local packaging can still use a CA `.pfx` if you have one (`CONTRIBUTING.md`).
+
+After approval, `.github/workflows/release.yml` submits the app exe and then the Inno installer to SignPath from a GitHub-hosted runner. Signed files will show **SignPath Foundation** as the Authenticode publisher (not Averixor). Artifact XML lives in [`.signpath/`](.signpath/).
 
 ---
 

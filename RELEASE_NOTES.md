@@ -62,6 +62,7 @@ All of the following are produced by `scripts\release.bat` / `scripts\make-relea
 - `LICENSE-MIT` — MIT conditions and copyright notices for existing MIT material
 - `NOTICE` — copyright, upstream attribution and corresponding source information
 - `INSTALL.txt`
+- `PRIVACY.md`
 - `RELEASE_NOTES.md` — this file
 - `SHA256SUMS.txt` — `sha256sum -c` compatible (`<64-hex><two spaces><filename>` per line for the two binaries)
 

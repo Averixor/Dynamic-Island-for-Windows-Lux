@@ -69,3 +69,8 @@ runtime.json
 # Release packaging output
 /dist/
 /build_release.log
+
+# Code signing material (never commit private keys)
+*.pfx
+*.p12
+*.pvk

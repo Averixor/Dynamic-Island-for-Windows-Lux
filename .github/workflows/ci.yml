@@ -1,3 +1,4 @@
+# PR/push tests. Tag packaging + optional SignPath: .github/workflows/release.yml
 name: CI
 
 on:

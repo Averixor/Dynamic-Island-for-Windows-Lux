@@ -45,7 +45,17 @@ if not exist "dist\v%VER%" mkdir "dist\v%VER%"
 
 echo Using ISCC: %ISCC%
 echo Version: %VER%
-"%ISCC%" "/DMyAppVersion=%VER%" "%ISS%"
+
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0_sign.ps1" -Path "%EXE%"
+set "SIGN_RC=%ERRORLEVEL%"
+if %SIGN_RC% GEQ 3 exit /b %SIGN_RC%
+if %SIGN_RC% EQU 1 exit /b 1
+
+if %SIGN_RC% EQU 0 (
+  "%ISCC%" "/DMyAppVersion=%VER%" "/DLUX_SIGN" "/Sluxsign=powershell.exe -NoProfile -ExecutionPolicy Bypass -File $q%~dp0_sign.ps1$q -Path $q$f$q" "%ISS%"
+) else (
+  "%ISCC%" "/DMyAppVersion=%VER%" "%ISS%"
+)
 if errorlevel 1 (
   echo FAILED: Inno Setup compile
   exit /b %ERRORLEVEL%

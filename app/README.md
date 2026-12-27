@@ -4,6 +4,8 @@ Win32-застосунок для Windows 10/11. Працює як самост�
 
 Код острова міститься в `app/island.cpp` і збирається безпосередньо у виконуваний файл застосунку. Налаштування та життєвий цикл належать самому застосунку.
 
+Мережеві запити (wttr.in, lrclib.net, dictionaryapi.dev, Wikipedia, Wiktionary): [PRIVACY.md](../PRIVACY.md). Вразливості: [SECURITY.md](../SECURITY.md). Підпис SignPath у CI: [`.signpath/README.md`](../.signpath/README.md) — поточні релізи **не** підписані, доки Foundation не схвалить проєкт.
+
 ## Збірка
 
 Потрібні Visual Studio 2022 або 2026 (C++ Desktop) і CMake ≥ 3.20 (CMake ≥ 4.2 для Visual Studio 2026).

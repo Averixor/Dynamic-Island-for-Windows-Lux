@@ -35,6 +35,26 @@ Smoke flags and exit codes: [app/README.md](app/README.md).
 - GitHub tag/release for a new version is `v` + CMake VERSION. `scripts\release.bat` builds the **already committed** version (does not increment).
 - Do not hand-edit `version.gen.rc` / `resources.gen.rc`. The manifest embedded in the exe is generated from `DynamicIslandLux.manifest.in` (there is no checked-in manifest). Edit the `*.in` templates (`version.rc.in`, `resources.rc.in`, `DynamicIslandLux.manifest.in`) and `app.ico`.
 
+## Code signing (Authenticode)
+
+GitHub downloads carry Mark of the Web. Windows SmartScreen (“Windows protected your PC”) stays until the **installer and the app exe** are signed with a **CA-issued** code signing certificate. A self-signed PFX does not remove that dialog for other PCs.
+
+Typical sources: [Azure Trusted Signing](https://learn.microsoft.com/en-us/azure/trusted-signing/how-to-signing-integrations), OV/EV from a public CA, or [SignPath Foundation](https://signpath.org/) for this public GPL repo. **GitHub releases are not SignPath-signed until the Foundation approves the project and `.github/workflows/release.yml` actually submits a build.** Identity checks on the publisher are required; the repo cannot mint a trusted key.
+
+Intended SignPath layout (inactive until org id + API token exist): [`.signpath/README.md`](.signpath/README.md). CI uses GitHub-hosted `windows-latest` only for those jobs.
+
+Set **before** `scripts\make-release-assets.bat` / `scripts\make-installer.bat` only after you have a real certificate file (the `C:\path\codesign.pfx` line in docs is a placeholder):
+
+| Variable | Meaning |
+| --- | --- |
+| `LUX_PFX_PATH` + `LUX_PFX_PASSWORD` | PKCS#12 file |
+| `LUX_SIGN_THUMBPRINT` | SHA1 of a Code Signing cert in `CurrentUser\My` |
+| `LUX_AZURE_SIGN_DLIB` + `LUX_AZURE_SIGN_METADATA` | Azure Trusted Signing `signtool` dlib + JSON |
+| `LUX_SIGN_REQUIRED=1` | Packaging fails if the files stay unsigned |
+| `LUX_SIGN_SKIP=1` | Do not sign even when a cert is present |
+
+`scripts\_sign.ps1` signs with SHA256 + timestamp (`signtool.exe` from the Windows SDK) for a **local** CA PFX. Never commit `.pfx` / `.p12`. GitHub Actions stays unsigned until SignPath variables/secrets are set (see `.signpath/README.md`).
+
 ## Spellcheck
 
 UI / loc tokens live in `dictionaries/lux-ui.txt` (cspell). After adding visible strings, run cspell or append unknown words there.
