@@ -11,7 +11,7 @@
     "http://localhost/*"
   ],
   "background": {
-    "service_worker": "background.js"
+    "scripts": ["background.js"]
   },
   "content_scripts": [
     {
@@ -28,7 +28,7 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "dynamic-island-lux-bridge@local.invalid",
-      "strict_min_version": "115.0"
+      "strict_min_version": "109.0"
     }
   }
 }

@@ -90,11 +90,13 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
   switch (msg) {
   case WM_ERASEBKGND:
     return 1;
-  case WM_PAINT:
-    // ValidateRect always runs after PaintPill (including early returns) to avoid paint storms.
+  case WM_PAINT: {
+    PAINTSTRUCT ps = {};
+    BeginPaint(hwnd, &ps);
     PaintPill(GetApp());
-    ValidateRect(hwnd, nullptr);
+    EndPaint(hwnd, &ps);
     return 0;
+  }
   case WM_DPICHANGED: {
     const RECT* suggested = reinterpret_cast<RECT*>(lParam);
     if (suggested) {
@@ -105,8 +107,12 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     if (g_rt) {
       RECT rc = {};
       GetClientRect(hwnd, &rc);
-      g_rt->Resize(D2D1::SizeU(static_cast<UINT32>(std::max(1L, rc.right - rc.left)),
-                               static_cast<UINT32>(std::max(1L, rc.bottom - rc.top))));
+      const HRESULT resizeHr = g_rt->Resize(D2D1::SizeU(static_cast<UINT32>(std::max(1L, rc.right - rc.left)),
+                                                        static_cast<UINT32>(std::max(1L, rc.bottom - rc.top))));
+      if (FAILED(resizeHr)) {
+        LUX_LOGE(L"scaffold Resize after DPI change failed (0x%08lX)", static_cast<unsigned long>(resizeHr));
+        g_rt.Reset();
+      }
     }
     InvalidateRect(hwnd, nullptr, FALSE);
     return 0;
@@ -116,7 +122,11 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
       const UINT w = LOWORD(lParam);
       const UINT h = HIWORD(lParam);
       if (w > 0 && h > 0) {
-        g_rt->Resize(D2D1::SizeU(w, h));
+        const HRESULT resizeHr = g_rt->Resize(D2D1::SizeU(w, h));
+        if (FAILED(resizeHr)) {
+          LUX_LOGE(L"scaffold Resize failed (0x%08lX)", static_cast<unsigned long>(resizeHr));
+          g_rt.Reset();
+        }
       }
     }
     return 0;

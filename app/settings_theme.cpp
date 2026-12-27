@@ -401,7 +401,7 @@ SettingsDialogPalette BuildSettingsDialogPalette(const SettingsThemeSource& sour
       ResolveRole(source.borderHex, preset.border, customPreset, {RGB(0x1E, 0x1E, 0x22), RGB(0x33, 0x33, 0x38)});
 
   if (source.adaptive) {
-    ApplyAdaptive(source.systemAccent, &bg, &text, &muted);
+    ApplyAdaptive(source.adaptiveSample, &bg, &text, &muted);
   }
 
   text = EnsureContrast(text, bg, 4.6);
@@ -430,7 +430,7 @@ SettingsDialogPalette BuildSettingsDialogPalette(const SettingsThemeSource& sour
   palette.caption = palette.dark ? Mix(bg, RGB(0, 0, 0), 0.30) : Mix(bg, RGB(255, 255, 255), 0.25);
   palette.captionText = EnsureContrast(palette.text, palette.caption, 4.6);
 
-  COLORREF accent = kFallbackAccent;
+  COLORREF accent = source.autoAccent ? source.autoAccent : kFallbackAccent;
   if (EqualsNoCase(source.accentMode, L"system")) {
     accent = source.systemAccent;
   } else if (EqualsNoCase(source.accentMode, L"custom")) {
@@ -474,7 +474,7 @@ bool SettingsControlIsEnabled(const wchar_t* key, const SettingsValueLookup& loo
     const std::wstring& effective = useThemes ? themes : appearance;
     return !EqualsNoCase(effective, L"none");
   }
-  if (KeyIs(key, L"Behavior.UnhideOnHover")) {
+  if (KeyIs(key, L"Behavior.UnhideOnHover") || KeyIs(key, L"Behavior.AutoHideStyle")) {
     // Only meaningful when the island can auto-hide (idle timer or always-hide).
     const std::wstring hide = lookup.Value(L"Behavior.AutoHideIdleSeconds");
     const int seconds = hide.empty() ? 0 : _wtoi(hide.c_str());
@@ -484,14 +484,16 @@ bool SettingsControlIsEnabled(const wchar_t* key, const SettingsValueLookup& loo
     return EnabledFlag(lookup, L"Appearance.SeparateExpandedOffsetY");
   }
   if (KeyIs(key, L"Modules.MediaAutoExpand") || KeyIs(key, L"Modules.MediaExpandBlocklist") ||
-      KeyIs(key, L"Modules.MediaPillClock") || KeyIs(key, L"Modules.MediaPillDate")) {
+      KeyIs(key, L"Modules.MediaPillClock") || KeyIs(key, L"Modules.MediaPillDate") ||
+      KeyIs(key, L"Modules.MediaLikeBridge")) {
     return EnabledFlag(lookup, L"Modules.Media");
   }
   // Clock and date formats also apply to the independent time dashboard.
-  if (KeyIs(key, L"Modules.WeatherCity") || KeyIs(key, L"Modules.WeatherFahrenheit")) {
+  if (KeyIs(key, L"Modules.WeatherCity") || KeyIs(key, L"Modules.WeatherFahrenheit") ||
+      KeyIs(key, L"Modules.WeatherAllowIpLocation")) {
     return EnabledFlag(lookup, L"Modules.Weather");
   }
-  if (KeyIs(key, L"Modules.FirstDayOfWeek")) {
+  if (KeyIs(key, L"Modules.FirstDayOfWeek") || KeyIs(key, L"Themes.CalendarAccent")) {
     return EnabledFlag(lookup, L"Modules.CalendarModule");
   }
   if (KeyIs(key, L"Modules.ShowMetricText")) {
@@ -540,7 +542,7 @@ bool SettingsControlIsEnabled(const wchar_t* key, const SettingsValueLookup& loo
     return EnabledFlag(lookup, L"Shortcuts.HideShowHotkeyEnabled");
   }
   if (KeyIs(key, L"Modules.MediaLikeBridgePort")) {
-    return EnabledFlag(lookup, L"Modules.MediaLikeBridge");
+    return EnabledFlag(lookup, L"Modules.Media") && EnabledFlag(lookup, L"Modules.MediaLikeBridge");
   }
   if (KeyIs(key, L"Modules.MessengerApps")) {
     return EnabledFlag(lookup, L"Modules.Notifications");
@@ -583,6 +585,92 @@ COLORREF SettingsThemeSystemAccent() {
     return RGB((color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF);
   }
   return kFallbackAccent;
+}
+
+COLORREF SettingsThemeSampleWallpaper() {
+  HMONITOR mon = MonitorFromWindow(GetDesktopWindow(), MONITOR_DEFAULTTOPRIMARY);
+  MONITORINFO mi = {sizeof(MONITORINFO)};
+  if (!GetMonitorInfoW(mon, &mi)) {
+    return SettingsThemeSystemAccent();
+  }
+  constexpr int kCapW = 12;
+  constexpr int kCapH = 6;
+  int x = mi.rcMonitor.left + ((mi.rcMonitor.right - mi.rcMonitor.left) / 2) - (kCapW / 2);
+  int y = mi.rcMonitor.top + 8;
+  x = (std::max)(static_cast<int>(mi.rcMonitor.left),
+                 (std::min)(x, static_cast<int>(mi.rcMonitor.right) - kCapW));
+  y = (std::max)(static_cast<int>(mi.rcMonitor.top),
+                 (std::min)(y, static_cast<int>(mi.rcMonitor.bottom) - kCapH));
+  BITMAPINFO bmi = {};
+  bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bmi.bmiHeader.biWidth = kCapW;
+  bmi.bmiHeader.biHeight = -kCapH;
+  bmi.bmiHeader.biPlanes = 1;
+  bmi.bmiHeader.biBitCount = 32;
+  bmi.bmiHeader.biCompression = BI_RGB;
+  void* bits = nullptr;
+  HDC screen = GetDC(nullptr);
+  if (!screen) {
+    return SettingsThemeSystemAccent();
+  }
+  HDC mem = CreateCompatibleDC(screen);
+  HBITMAP dib = mem ? CreateDIBSection(mem, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
+  HGDIOBJ old = nullptr;
+  COLORREF sampled = SettingsThemeSystemAccent();
+  bool ok = false;
+  if (mem && dib && bits) {
+    old = SelectObject(mem, dib);
+    if (BitBlt(mem, 0, 0, kCapW, kCapH, screen, x, y, SRCCOPY)) {
+      const auto* px = static_cast<const uint32_t*>(bits);
+      unsigned sr = 0;
+      unsigned sg = 0;
+      unsigned sb = 0;
+      int count = 0;
+      int nearBlack = 0;
+      const int n = kCapW * kCapH;
+      for (int i = 0; i < n; ++i) {
+        const uint32_t p = px[i];
+        const unsigned b = (p >> 0) & 255;
+        const unsigned g = (p >> 8) & 255;
+        const unsigned r = (p >> 16) & 255;
+        if (r + g + b < 10) {
+          ++nearBlack;
+        }
+        sr += r;
+        sg += g;
+        sb += b;
+        ++count;
+      }
+      if (count >= 8 && nearBlack * 2 < count) {
+        sampled = RGB(sr / count, sg / count, sb / count);
+        ok = true;
+      }
+    }
+  }
+  if (mem && old) {
+    SelectObject(mem, old);
+  }
+  if (dib) {
+    DeleteObject(dib);
+  }
+  if (mem) {
+    DeleteDC(mem);
+  }
+  ReleaseDC(nullptr, screen);
+  return ok ? sampled : SettingsThemeSystemAccent();
+}
+
+COLORREF SettingsThemeAutoAccent() {
+  // Same built-in fallback palette the island uses when cover art is missing.
+  static const COLORREF kFallbackPalette[] = {
+      RGB(0x4C, 0xC9, 0xF0), RGB(0xFF, 0x6B, 0x6B), RGB(0x51, 0xCF, 0x66), RGB(0xFF, 0xD4, 0x3B),
+      RGB(0x84, 0x5E, 0xF7), RGB(0xFF, 0x92, 0x2B), RGB(0x22, 0xB8, 0xCF), RGB(0xF0, 0x65, 0x95),
+      RGB(0x94, 0xD8, 0x2D), RGB(0x74, 0x8F, 0xFC), RGB(0xFF, 0x87, 0x87), RGB(0x3B, 0xC9, 0xDB),
+  };
+  constexpr int kFallbackCount =
+      static_cast<int>(sizeof(kFallbackPalette) / sizeof(kFallbackPalette[0]));
+  const int timeSlot = static_cast<int>((GetTickCount64() / 1000ull) / 300ull) % kFallbackCount;
+  return kFallbackPalette[timeSlot];
 }
 
 void ApplySettingsWindowChrome(HWND hwnd, const SettingsDialogPalette& palette) {
@@ -704,10 +792,21 @@ bool SettingsThemeSelfTest() {
     source.borderHex = L"#303030";
     source.accentMode = L"system";
     source.systemAccent = RGB(0, 120, 215);
+    source.adaptiveSample = RGB(0, 120, 215);
     source.adaptive = true;
     const SettingsDialogPalette palette = BuildSettingsDialogPalette(source);
     check(Contrast(palette.text, palette.windowBg) >= 4.5, L"adaptive contrast");
     check(palette.dark, L"adaptive dark sample stays dark");
+  }
+  {
+    SettingsThemeSource source;
+    source.preset = L"obsidian";
+    source.accentMode = L"auto";
+    source.autoAccent = RGB(0xFF, 0x6B, 0x6B);
+    const SettingsDialogPalette palette = BuildSettingsDialogPalette(source);
+    check(palette.accent != kFallbackAccent || source.autoAccent == kFallbackAccent,
+          L"auto accent follows preview sample");
+    check(GetRValue(palette.accent) > GetBValue(palette.accent), L"auto accent uses cover-like sample");
   }
 
   {
@@ -738,6 +837,7 @@ bool SettingsThemeSelfTest() {
         {L"Behavior.AutoHideIdleSeconds", L"0"},
     });
     check(!SettingsControlIsEnabled(L"Behavior.UnhideOnHover", off), L"unhide off when never auto-hide");
+    check(!SettingsControlIsEnabled(L"Behavior.AutoHideStyle", off), L"hide style off when never auto-hide");
     check(!SettingsControlIsEnabled(L"Themes.CustomAccentHex", off), L"accent hex off unless custom");
     check(!SettingsControlIsEnabled(L"Themes.ContourBorderHex", off), L"border hex off unless default");
     for (const auto* key : {L"Themes.PillBgColor", L"Themes.TextPrimaryColor", L"Themes.TextSecondaryColor"}) {
@@ -755,6 +855,10 @@ bool SettingsThemeSelfTest() {
     check(!SettingsControlIsEnabled(L"Shortcuts.LookupKey", off), L"lookup key off");
     check(!SettingsControlIsEnabled(L"Shortcuts.HideShowKey", off), L"hide key off");
     check(!SettingsControlIsEnabled(L"Modules.WeatherCity", off), L"weather city off");
+    check(!SettingsControlIsEnabled(L"Modules.WeatherAllowIpLocation", off), L"weather ip location off");
+    check(!SettingsControlIsEnabled(L"Modules.WeatherFahrenheit", off), L"weather fahrenheit off");
+    check(!SettingsControlIsEnabled(L"Modules.MediaLikeBridge", off), L"like bridge off when media off");
+    check(!SettingsControlIsEnabled(L"Themes.CalendarAccent", off), L"calendar accent off");
     check(!SettingsControlIsEnabled(L"Modules.ShowMetricText", off), L"metric text off");
     check(!SettingsControlIsEnabled(L"Modules.MediaLikeBridgePort", off), L"like bridge port off");
     check(!SettingsControlIsEnabled(L"Modules.MessengerApps", off), L"messenger apps off");
@@ -788,6 +892,7 @@ bool SettingsThemeSelfTest() {
         {L"Behavior.AutoHideIdleSeconds", L"30"},
     });
     check(SettingsControlIsEnabled(L"Behavior.UnhideOnHover", on), L"unhide on when auto-hide active");
+    check(SettingsControlIsEnabled(L"Behavior.AutoHideStyle", on), L"hide style on when auto-hide active");
     check(SettingsControlIsEnabled(L"Themes.CustomAccentHex", on), L"accent hex on");
     check(SettingsControlIsEnabled(L"Themes.ContourBorderHex", on), L"border hex on for default");
     check(SettingsControlIsEnabled(L"Themes.TextSecondaryColor", on), L"custom text on");
@@ -796,6 +901,9 @@ bool SettingsThemeSelfTest() {
     check(SettingsControlIsEnabled(L"Modules.DateFormat", on), L"date format on");
     check(SettingsControlIsEnabled(L"Shortcuts.HideShowModifiers", on), L"hide modifiers on");
     check(SettingsControlIsEnabled(L"Modules.FirstDayOfWeek", on), L"first day on");
+    check(SettingsControlIsEnabled(L"Themes.CalendarAccent", on), L"calendar accent on");
+    check(SettingsControlIsEnabled(L"Modules.WeatherAllowIpLocation", on), L"weather ip location on");
+    check(SettingsControlIsEnabled(L"Modules.MediaLikeBridge", on), L"like bridge on when media on");
     check(SettingsControlIsEnabled(L"Modules.AlwaysOnTop", on), L"unknown key stays enabled");
   }
   {
@@ -803,9 +911,14 @@ bool SettingsThemeSelfTest() {
     check(SettingsControlIsEnabled(L"Behavior.UnhideOnHover", alwaysHide), L"unhide on when always-hide");
   }
   {
-    MapLookup bridgeOn({{L"Modules.MediaLikeBridge", L"1"}, {L"Modules.Notifications", L"0"}});
+    MapLookup bridgeOn({{L"Modules.Media", L"1"}, {L"Modules.MediaLikeBridge", L"1"}, {L"Modules.Notifications", L"0"}});
     check(SettingsControlIsEnabled(L"Modules.MediaLikeBridgePort", bridgeOn), L"like bridge port follows bridge");
     check(!SettingsControlIsEnabled(L"Modules.MessengerApps", bridgeOn), L"messenger apps follow notifications");
+  }
+  {
+    MapLookup mediaOff({{L"Modules.Media", L"0"}, {L"Modules.MediaLikeBridge", L"1"}});
+    check(!SettingsControlIsEnabled(L"Modules.MediaLikeBridge", mediaOff), L"like bridge off when media is off");
+    check(!SettingsControlIsEnabled(L"Modules.MediaLikeBridgePort", mediaOff), L"like bridge port off when media is off");
   }
   {
     MapLookup notesOn({{L"Modules.MediaLikeBridge", L"0"}, {L"Modules.Notifications", L"1"}});

@@ -120,6 +120,7 @@ class TabRegistry {
  public:
   bool Upsert(TabState state, uint64_t nowTick);
   int ExpireStale(uint64_t nowTick, uint64_t staleMs);
+  void Clear();
   int size() const;
   bool BestMatch(const SmtcHint& hint, uint64_t nowTick, uint64_t staleMs, TabState* out) const;
   bool EnqueueBest(const SmtcHint& hint, RateAction action, uint64_t nowTick, uint64_t staleMs,

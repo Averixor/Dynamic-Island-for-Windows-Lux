@@ -4,14 +4,15 @@ Dynamic Island for Windows Lux — install
 • Optional: enable “Start with Windows” on the tasks page or later in Settings
 • After install: tray icon → right-click → Settings… / Show island
 
-Update: if the app is already installed, Setup updates it in place and keeps your settings.
+Update: if the app is already installed, Setup removes the old program files and shortcuts, installs this version in the same folder, and keeps your settings.
 
 Data (created on first launch):
   %AppData%\DynamicIslandLux\settings.json
   %AppData%\DynamicIslandLux\runtime.json
+  %AppData%\DynamicIslandLux\storage\
   %LocalAppData%\DynamicIslandLux\logs\lux.log
 
 Uninstall removes the program and autostart. Settings and logs stay unless you check
 “Also delete my settings and user data” on the uninstall dialog (unchecked by default).
 
-Minimum OS: Windows 10 version 1809 (build 17763)+; Windows 11 recommended.
+Minimum OS: Windows 10 version 1809 (build 17763)+; Windows 11 recommended for acrylic backdrop.

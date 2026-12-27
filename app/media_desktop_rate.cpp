@@ -1355,8 +1355,9 @@ void SaveYtmTokenToDisk(const std::string& token) {
   DWORD written = 0;
   const BOOL ok =
       WriteFile(file, body.data(), static_cast<DWORD>(body.size()), &written, nullptr);
+  const BOOL flushed = ok && written == body.size() && FlushFileBuffers(file);
   CloseHandle(file);
-  if (!ok || written != body.size()) {
+  if (!flushed) {
     DeleteFileW(tmp.c_str());
     return;
   }
@@ -1675,13 +1676,18 @@ BOOL CALLBACK EnumPlayerWindows(HWND hwnd, LPARAM param) {
   if (!process) {
     return TRUE;
   }
-  wchar_t image[1024] = {};
-  DWORD imageChars = 1024;
-  const BOOL haveImage = QueryFullProcessImageNameW(process, 0, image, &imageChars);
+  std::wstring image(1024, L'\0');
+  DWORD imageChars = static_cast<DWORD>(image.size());
+  BOOL haveImage = QueryFullProcessImageNameW(process, 0, image.data(), &imageChars);
+  if (!haveImage && GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
+    image.assign(32768, L'\0');
+    imageChars = static_cast<DWORD>(image.size());
+    haveImage = QueryFullProcessImageNameW(process, 0, image.data(), &imageChars);
+  }
   UINT32 aumidChars = 0;
   std::wstring aumid;
   const LONG need = GetApplicationUserModelId(process, &aumidChars, nullptr);
-  if (need == ERROR_INSUFFICIENT_BUFFER && aumidChars > 1 && aumidChars < 1024) {
+  if (need == ERROR_INSUFFICIENT_BUFFER && aumidChars > 1 && aumidChars <= 32768) {
     aumid.resize(aumidChars);
     if (GetApplicationUserModelId(process, &aumidChars, aumid.data()) == ERROR_SUCCESS) {
       while (!aumid.empty() && aumid.back() == L'\0') {
@@ -1695,9 +1701,10 @@ BOOL CALLBACK EnumPlayerWindows(HWND hwnd, LPARAM param) {
   if (!haveImage) {
     return TRUE;
   }
+  image.resize(imageChars);
   LiveWindow window;
   window.hwnd = hwnd;
-  window.id.imageBase = BaseNameLower(WideToUtf8(image, static_cast<int>(imageChars)));
+  window.id.imageBase = BaseNameLower(WideToUtf8(image.c_str(), static_cast<int>(image.size())));
   window.id.title = WideToUtf8(title, -1);
   window.id.aumid = WideToUtf8(aumid);
   window.id.iconic = iconic;
@@ -2976,10 +2983,42 @@ BridgeLikeState ParsedLikeToBridge(ParsedLike like) {
   return BridgeLikeState::None;
 }
 
+void SignalDesktopRateEventLocked() {
+  if (g_event) {
+    SetEvent(g_event);
+  }
+}
+
+bool ReapDesktopRateThreadLocked() {
+  if (!g_thread) {
+    return true;
+  }
+  DWORD wait = WaitForSingleObject(g_thread, 3000);
+  if (wait == WAIT_TIMEOUT) {
+    LUX_LOGE(L"media-rate: worker did not stop within 3000 ms");
+    wait = WaitForSingleObject(g_thread, 6000);
+  }
+  if (wait != WAIT_OBJECT_0) {
+    LUX_LOGE(L"media-rate: worker still running after stop; leaving it so Start will not overlap");
+    return false;
+  }
+  CloseHandle(g_thread);
+  g_thread = nullptr;
+  return true;
+}
+
 void DesktopRateStart() {
   std::lock_guard<std::mutex> lock(g_life);
   if (g_thread) {
-    return;
+    if (WaitForSingleObject(g_thread, 0) != WAIT_OBJECT_0) {
+      return;
+    }
+    CloseHandle(g_thread);
+    g_thread = nullptr;
+    if (g_event) {
+      CloseHandle(g_event);
+      g_event = nullptr;
+    }
   }
   g_inflight.Reset();
   g_stop.store(false, std::memory_order_release);
@@ -3006,16 +3045,9 @@ void DesktopRateStop() {
   g_stop.store(true, std::memory_order_release);
   g_running.store(false, std::memory_order_release);
   g_inflight.Cancel();
-  if (g_event) {
-    SetEvent(g_event);
-  }
-  if (g_thread) {
-    if (WaitForSingleObject(g_thread, 3000) == WAIT_TIMEOUT) {
-      LUX_LOGE(L"media-rate: worker did not stop within 3000 ms");
-      return;
-    }
-    CloseHandle(g_thread);
-    g_thread = nullptr;
+  SignalDesktopRateEventLocked();
+  if (!ReapDesktopRateThreadLocked()) {
+    return;
   }
   if (g_event) {
     CloseHandle(g_event);
@@ -3055,8 +3087,9 @@ void DesktopRateNoteSession(const SmtcHint& hint, const std::string& appUserMode
       wake = true;
     }
   }
-  if (wake && g_event) {
-    SetEvent(g_event);
+  if (wake) {
+    std::lock_guard<std::mutex> lifeLock(g_life);
+    SignalDesktopRateEventLocked();
   }
 }
 
@@ -3092,8 +3125,9 @@ bool DesktopRateEnqueue(const SmtcHint& hint, const std::string& appUserModelId,
     g_command.generation = feedbackGeneration;
     g_command.serial = g_session.serial;
   }
-  if (g_event) {
-    SetEvent(g_event);
+  {
+    std::lock_guard<std::mutex> lifeLock(g_life);
+    SignalDesktopRateEventLocked();
   }
   return true;
 }

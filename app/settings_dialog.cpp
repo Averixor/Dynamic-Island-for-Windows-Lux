@@ -863,18 +863,6 @@ LRESULT CALLBACK SliderProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
   return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-void PaintFocusRing(HDC hdc, const RECT& rc, COLORREF color) {
-  HBRUSH brush = CreateSolidBrush(color);
-  if (!brush) {
-    return;
-  }
-  FrameRect(hdc, &rc, brush);
-  RECT inner = rc;
-  InflateRect(&inner, -1, -1);
-  FrameRect(hdc, &inner, brush);
-  DeleteObject(brush);
-}
-
 void PaintPushButton(HWND hwnd, HDC hdc, const DialogState& st) {
   RECT rc = {};
   GetClientRect(hwnd, &rc);
@@ -912,11 +900,6 @@ void PaintPushButton(HWND hwnd, HDC hdc, const DialogState& st) {
     FillRoundRectBrush(hdc, surface, Px(st, 12), brush);
     DeleteObject(brush);
   }
-  if (ShowFocusCue(hwnd)) {
-    RECT ring = rc;
-    InflateRect(&ring, -2, -2);
-    PaintFocusRing(hdc, ring, primary ? st.palette.accentText : st.palette.focus);
-  }
   wchar_t text[128] = {};
   GetWindowTextW(hwnd, text, ARRAYSIZE(text));
   SetBkMode(hdc, TRANSPARENT);
@@ -927,6 +910,60 @@ void PaintPushButton(HWND hwnd, HDC hdc, const DialogState& st) {
   if (old) {
     SelectObject(hdc, old);
   }
+}
+
+float RoundRectSignedDistance(float px, float py, float left, float top, float right, float bottom,
+                              float radius) {
+  const float halfW = (right - left) * 0.5f;
+  const float halfH = (bottom - top) * 0.5f;
+  const float r = (std::max)(0.0f, (std::min)(radius, (std::min)(halfW, halfH)));
+  const float dx = std::fabs(px - (left + right) * 0.5f) - (halfW - r);
+  const float dy = std::fabs(py - (top + bottom) * 0.5f) - (halfH - r);
+  const float ox = (std::max)(dx, 0.0f);
+  const float oy = (std::max)(dy, 0.0f);
+  return std::sqrt(ox * ox + oy * oy) + (std::min)((std::max)(dx, dy), 0.0f) - r;
+}
+
+COLORREF BlendCoverage(COLORREF dst, COLORREF src, float cover) {
+  cover = (std::max)(0.0f, (std::min)(1.0f, cover));
+  const int a = static_cast<int>(cover * 255.0f + 0.5f);
+  const int b = 255 - a;
+  return RGB((GetRValue(dst) * b + GetRValue(src) * a) / 255,
+             (GetGValue(dst) * b + GetGValue(src) * a) / 255,
+             (GetBValue(dst) * b + GetBValue(src) * a) / 255);
+}
+
+void BlendRoundRectAa(HDC hdc, const RECT& rc, float radius, COLORREF color, float stroke) {
+  const int left = rc.left - 2;
+  const int top = rc.top - 2;
+  const int right = rc.right + 2;
+  const int bottom = rc.bottom + 2;
+  for (int y = top; y < bottom; ++y) {
+    for (int x = left; x < right; ++x) {
+      const float sd = RoundRectSignedDistance(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f,
+                                               static_cast<float>(rc.left), static_cast<float>(rc.top),
+                                               static_cast<float>(rc.right), static_cast<float>(rc.bottom),
+                                               radius);
+      const float cover = stroke > 0.0f
+                              ? (std::max)(0.0f, (std::min)(1.0f, stroke * 0.5f + 0.5f - std::fabs(sd)))
+                              : (std::max)(0.0f, (std::min)(1.0f, 0.5f - sd));
+      if (cover <= 0.001f) {
+        continue;
+      }
+      const COLORREF dst = GetPixel(hdc, x, y);
+      if (dst == CLR_INVALID) {
+        continue;
+      }
+      SetPixel(hdc, x, y, BlendCoverage(dst, color, cover));
+    }
+  }
+}
+
+bool KeyboardFocusCue(HWND hwnd) {
+  if (!ShowFocusCue(hwnd)) {
+    return false;
+  }
+  return (SendMessageW(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS) == 0;
 }
 
 void PaintCheckbox(HWND hwnd, HDC hdc, const DialogState& st) {
@@ -944,25 +981,22 @@ void PaintCheckbox(HWND hwnd, HDC hdc, const DialogState& st) {
   const int h = (std::max)(1, (std::min)(rowH - 4, Px(st, 24)));
   const int w = Px(st, 46);
   const int y = (rowH - h) / 2;
-  RECT track{rc.right - w - 2, y, rc.right - 2, y + h};
+  const int rightPad = Px(st, 5);
+  RECT track{rc.right - w - rightPad, y, rc.right - rightPad, y + h};
   const COLORREF on = hot ? st.palette.accentHover : st.palette.accent;
   const COLORREF off = Blend(st.palette.controlBg, st.palette.muted, hot ? 38 : 22);
-  const COLORREF rail = checked ? on : off;
-  const COLORREF dot = checked ? st.palette.accentText : st.palette.text;
-  HBRUSH railBrush = CreateSolidBrush(enabled ? rail : Blend(st.palette.elevated, rail, 42));
-  HBRUSH dotBrush = CreateSolidBrush(enabled ? dot : st.palette.muted);
-  FillRoundRectBrush(hdc, track, h, railBrush);
+  const COLORREF rail = enabled ? (checked ? on : off) : Blend(st.palette.elevated, checked ? on : off, 42);
+  const COLORREF dot = enabled ? (checked ? st.palette.accentText : st.palette.text) : st.palette.muted;
+  BlendRoundRectAa(hdc, track, static_cast<float>(h) * 0.5f, rail, 0.0f);
   const int pad = Px(st, 4);
-  const int size = h - pad * 2;
+  const int size = (std::max)(1, h - pad * 2);
   const int x = checked ? track.right - pad - size : track.left + pad;
   RECT knob{x, y + pad, x + size, y + pad + size};
-  FillRoundRectBrush(hdc, knob, size, dotBrush);
-  if (railBrush) DeleteObject(railBrush);
-  if (dotBrush) DeleteObject(dotBrush);
-  if (ShowFocusCue(hwnd)) {
+  BlendRoundRectAa(hdc, knob, static_cast<float>(size) * 0.5f, dot, 0.0f);
+  if (KeyboardFocusCue(hwnd)) {
     RECT ring = track;
-    InflateRect(&ring, 2, 2);
-    PaintFocusRing(hdc, ring, st.palette.focus);
+    InflateRect(&ring, Px(st, 3), Px(st, 3));
+    BlendRoundRectAa(hdc, ring, static_cast<float>(ring.bottom - ring.top) * 0.5f, st.palette.focus, 1.5f);
   }
   wchar_t text[256] = {};
   GetWindowTextW(hwnd, text, ARRAYSIZE(text));
@@ -1084,11 +1118,6 @@ void PaintNavButton(HWND hwnd, HDC hdc, const DialogState& st) {
       FillRoundRectBrush(hdc, bar, barRadius, accent);
       DeleteObject(accent);
     }
-  }
-  if (ShowFocusCue(hwnd)) {
-    RECT ring = pill;
-    InflateRect(&ring, -1, -1);
-    PaintFocusRing(hdc, ring, st.palette.focus);
   }
   wchar_t text[128] = {};
   GetWindowTextW(hwnd, text, ARRAYSIZE(text));
@@ -1451,7 +1480,6 @@ void PaintHeader(HWND hwnd, HDC hdc, const DialogState& st) {
   if (old) {
     SelectObject(hdc, old);
   }
-  if (ShowFocusCue(hwnd)) PaintFocusRing(hdc, rc, st.palette.focus);
 }
 
 LRESULT CALLBACK HeaderThemeProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
@@ -2370,6 +2398,8 @@ SettingsThemeSource ThemeSourceFrom(const DialogState& st) {
   source.customAccent = ValueForKey(st, L"Themes.CustomAccentHex");
   source.adaptive = ValueForKey(st, L"Themes.AdaptiveTheme") == L"1";
   source.systemAccent = SettingsThemeSystemAccent();
+  source.adaptiveSample = source.adaptive ? SettingsThemeSampleWallpaper() : source.systemAccent;
+  source.autoAccent = SettingsThemeAutoAccent();
   return source;
 }
 
@@ -2619,7 +2649,7 @@ SettingsUiLoc::SettingsCard CardForKey(const wchar_t* key, SettingGroup group) {
   if (KeyEquals(key, L"Modules.Progress") || KeyEquals(key, L"Modules.StatusCountdownProgress")) {
     return SettingsUiLoc::SettingsCard::Progress;
   }
-  if (KeyEquals(key, L"Modules.CapsLock")) {
+  if (KeyEquals(key, L"Modules.CapsLock") || KeyEquals(key, L"Modules.NumLock")) {
     return SettingsUiLoc::SettingsCard::CapsLock;
   }
   if (KeyPrefix(key, L"Modules.Weather")) {
@@ -3412,6 +3442,7 @@ bool ResetToFactoryDefaults(HWND hwnd, DialogState& st) {
   ClearBanner(hwnd, st);
   UpdateEnabled(st);
   RefreshTheme(hwnd, st);
+  RefreshLanguageChrome(hwnd, st);
   LayoutContent(st);
   LuxOverlay_OnSettingsChanged();
   return true;
@@ -3450,6 +3481,39 @@ bool SaveFromControls(HWND hwnd, DialogState& st) {
         const std::wstring previous = SettingsGetString(def.key, def.defaultString);
         text = NormalizeHotkeyKey(def.key, text, previous);
         WriteRowValue(row, text);
+      }
+      if (wcscmp(def.key, L"Appearance.SizeScale") == 0) {
+        wchar_t* end = nullptr;
+        float parsed = wcstof(text.c_str(), &end);
+        while (end && iswspace(*end)) {
+          ++end;
+        }
+        if (text.empty() || end == text.c_str() || (end && *end != L'\0') || parsed <= 0.1f ||
+            parsed >= 10.0f) {
+          parsed = 1.0f;
+        }
+        parsed = (std::max)(0.5f, (std::min)(parsed, 3.0f));
+        wchar_t buf[32] = {};
+        swprintf_s(buf, L"%.2f", parsed);
+        text = buf;
+        WriteRowValue(row, text);
+      } else if (wcscmp(def.key, L"Animations.TargetFPS") == 0) {
+        if (_wcsicmp(text.c_str(), L"auto") != 0) {
+          wchar_t* end = nullptr;
+          long fps = wcstol(text.c_str(), &end, 10);
+          while (end && iswspace(*end)) {
+            ++end;
+          }
+          if (text.empty() || end == text.c_str() || (end && *end != L'\0')) {
+            text = L"auto";
+          } else {
+            fps = (std::max)(15L, (std::min)(fps, 240L));
+            wchar_t buf[16] = {};
+            swprintf_s(buf, L"%ld", fps);
+            text = buf;
+          }
+          WriteRowValue(row, text);
+        }
       }
       SettingsSetString(def.key, text.c_str());
     }
@@ -4080,6 +4144,14 @@ INT_PTR CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
       return TRUE;
     }
     if (id == IDCANCEL) {
+      if (suppressCancel) {
+        return TRUE;
+      }
+      if (st) {
+        RestoreBaseline(*st);
+        UpdateEnabled(*st);
+        RefreshTheme(hwnd, *st);
+      }
       EndDialog(hwnd, IDCANCEL);
       return TRUE;
     }
@@ -4542,6 +4614,18 @@ bool SettingsDialogSelfTestImpl() {
   check(wcscmp(SettingsUiLoc::SettingLabel(SettingsUiLoc::Lang::Uk, L"Modules.MediaLikeBridgePort"),
                L"Порт браузерного моста") == 0,
         L"like bridge port uk");
+  check(wcscmp(SettingsUiLoc::SettingLabel(SettingsUiLoc::Lang::Uk, L"Behavior.WheelStep"),
+               L"Крок гучності") == 0,
+        L"wheel step uk");
+  {
+    const wchar_t* city = SettingsUiLoc::SettingHelp(SettingsUiLoc::Lang::En, L"Modules.WeatherCity");
+    const wchar_t* style = SettingsUiLoc::SettingHelp(SettingsUiLoc::Lang::En, L"Animations.AnimationStyle");
+    const wchar_t* language = SettingsUiLoc::SettingHelp(SettingsUiLoc::Lang::En, L"General.Language");
+    check(city && wcsstr(city, L"IP") != nullptr, L"weather city help mentions IP location");
+    check(style && wcsstr(style, L"bouncy") != nullptr && wcsstr(style, L"reduced") == nullptr,
+          L"animation style help matches schema");
+    check(language && wcsstr(language, L"English") != nullptr, L"language help mentions settings fallback");
+  }
 
   const int dpis[] = {96, 120, 144, 168, 192};
   const int clients[] = {kMinClientW, kDlgClientW, 1280, 1920, 2560};

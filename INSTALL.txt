@@ -10,11 +10,13 @@ Recommended (installer):
 Update (already installed):
   1. Run a newer DynamicIslandLux-*.exe installer (same AppId; not the Portable build)
   2. The wizard switches to update mode: same folder, settings kept (language not overwritten)
-  3. Running app is closed automatically, then files are replaced
+  3. Running app is closed, old program files and shortcuts are removed, then the new version is installed in their place
   4. Optional silent update: DynamicIslandLux-*.exe /SILENT
 
 Portable (no installer):
-  1. Copy DynamicIslandLux-Portable-<version>.exe somewhere permanent (e.g. %LOCALAPPDATA%\DynamicIslandLux\)
+  1. Copy DynamicIslandLux-Portable-<version>.exe somewhere permanent that is NOT the installer folder
+     (%LOCALAPPDATA%\DynamicIslandLux\). Setup owns that directory; keep the portable exe elsewhere
+     (for example %USERPROFILE%\Apps\DynamicIslandLux\).
   2. Double-click to run
   3. Optional: enable “Start with Windows” / Autostart in Settings
      (HKCU Run: starts with --minimized — tray only until you show the island)

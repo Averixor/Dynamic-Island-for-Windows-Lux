@@ -11,9 +11,18 @@
 #define MyAppPublisher "Averixor"
 #define MyAppCopyright "Copyright (c) 2026 Averixor; portions (c) 2026 devcode90"
 #define MyAppExeName "Dynamic Island Lux.exe"
-#define MyAppId "{{A7C4E2F1-9B8D-4E6A-9F31-2D5C8B0A1E77}"
-#define MyAppMutex "Local\\DynamicIslandLux"
+#define MyAppGuid "A7C4E2F1-9B8D-4E6A-9F31-2D5C8B0A1E77"
+; Inno AppId uses {{GUID} so the first brace is a literal {.
+#define MyAppId "{{" + MyAppGuid + "}"
+; Host window class from app\main.h (kHostClassName). Hidden top-level popup, not HWND_MESSAGE.
 #define MyAppHostClass "DynamicIslandLux.Host"
+#define VerRest1 Copy(MyAppVersion, Pos(".", MyAppVersion) + 1)
+#define VerRest2 Copy(VerRest1, Pos(".", VerRest1) + 1)
+#if Pos(".", VerRest2)
+  #define MyAppVersionInfo MyAppVersion
+#else
+  #define MyAppVersionInfo MyAppVersion + ".0"
+#endif
 
 [Setup]
 AppId={#MyAppId}
@@ -38,15 +47,17 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=lowest
+; Package is native x64. x64compatible also covers ARM64 Windows via x64 emulation.
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
-; Fallback when SID-scoped mutex is used by the running app (Local\DynamicIslandLux-<SID>).
-AppMutex={#MyAppMutex}
+; AppMutex is omitted: the running app creates Local\DynamicIslandLux-<SID>, which Setup
+; cannot name. StopRunningApp / StopAppForUninstall close the process instead.
+; CloseApplications=force still uses Restart Manager on locked install files.
 CloseApplications=force
 RestartApplications=no
 AllowNoIcons=yes
-VersionInfoVersion={#MyAppVersion}.0
+VersionInfoVersion={#MyAppVersionInfo}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoCopyright={#MyAppCopyright}
 VersionInfoDescription={#MyAppName} Setup
@@ -60,11 +71,12 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"; LicenseFile: ".
 
 [CustomMessages]
 english.UpgradeWelcomeTitle=Update {#MyAppNameShort}
-english.UpgradeWelcomeBody=Setup detected an existing installation of {#MyAppName}.%n%nInstalled version: %1%nThis package: {#MyAppVersion}%n%nSetup will update the program in the same folder. Your settings, runtime data, and logs are kept.%n%nClick Next to continue.
+english.UpgradeWelcomeBody=Setup detected an existing installation of {#MyAppName}.%n%nInstalled version: %1%nThis package: {#MyAppVersion}%n%nThe old program files and shortcuts will be removed and replaced with this version in the same folder. Your settings, runtime data, and logs are kept.%n%nClick Next to continue.
 english.UpgradeReady=Setup is ready to update {#MyAppName} to version {#MyAppVersion}.
 english.UpgradeButton=&Update
 english.UpgradeStatus=Updating {#MyAppNameShort}…
 english.ClosingApp=Closing {#MyAppNameShort} so files can be replaced…
+english.RemovingOld=Removing files and shortcuts from the previous installation…
 english.AutostartTask=Start with Windows
 english.AutostartGroup=Startup:
 english.SettingsShortcut=Settings
@@ -74,11 +86,12 @@ english.UninstallWipeData=Also delete my settings and user data
 english.UninstallConfirm=&Uninstall
 
 ukrainian.UpgradeWelcomeTitle=Оновлення {#MyAppNameShort}
-ukrainian.UpgradeWelcomeBody=Програма встановлення виявила наявну інсталяцію {#MyAppName}.%n%nВстановлена версія: %1%nЦей пакет: {#MyAppVersion}%n%nПрограму буде оновлено в тій самій теці. Налаштування, робочі дані та журнали збережуться.%n%nНатисніть «Далі», щоб продовжити.
+ukrainian.UpgradeWelcomeBody=Програма встановлення виявила наявну інсталяцію {#MyAppName}.%n%nВстановлена версія: %1%nЦей пакет: {#MyAppVersion}%n%nСтарі файли програми та ярлики буде видалено й замінено цією версією в тій самій теці. Налаштування, робочі дані та журнали збережуться.%n%nНатисніть «Далі», щоб продовжити.
 ukrainian.UpgradeReady=Готово оновити {#MyAppName} до версії {#MyAppVersion}.
 ukrainian.UpgradeButton=&Оновити
 ukrainian.UpgradeStatus=Оновлення {#MyAppNameShort}…
 ukrainian.ClosingApp=Закриття {#MyAppNameShort}, щоб замінити файли…
+ukrainian.RemovingOld=Видалення файлів і ярликів попередньої інсталяції…
 ukrainian.AutostartTask=Запускати разом із Windows
 ukrainian.AutostartGroup=Автозапуск:
 ukrainian.SettingsShortcut=Налаштування
@@ -88,11 +101,12 @@ ukrainian.UninstallWipeData=Також видалити мої налаштув�
 ukrainian.UninstallConfirm=&Видалити
 
 russian.UpgradeWelcomeTitle=Обновление {#MyAppNameShort}
-russian.UpgradeWelcomeBody=Программа установки обнаружила уже установленную копию {#MyAppName}.%n%nУстановленная версия: %1%nЭтот пакет: {#MyAppVersion}%n%nПрограмма будет обновлена в той же папке. Настройки, рабочие данные и журналы сохранятся.%n%nНажмите «Далее», чтобы продолжить.
+russian.UpgradeWelcomeBody=Программа установки обнаружила уже установленную копию {#MyAppName}.%n%nУстановленная версия: %1%nЭтот пакет: {#MyAppVersion}%n%nСтарые файлы программы и ярлыки будут удалены и заменены этой версией в той же папке. Настройки, рабочие данные и журналы сохранятся.%n%nНажмите «Далее», чтобы продолжить.
 russian.UpgradeReady=Готово обновить {#MyAppName} до версии {#MyAppVersion}.
 russian.UpgradeButton=&Обновить
 russian.UpgradeStatus=Обновление {#MyAppNameShort}…
 russian.ClosingApp=Закрытие {#MyAppNameShort}, чтобы заменить файлы…
+russian.RemovingOld=Удаление файлов и ярлыков предыдущей установки…
 russian.AutostartTask=Запускать вместе с Windows
 russian.AutostartGroup=Автозапуск:
 russian.SettingsShortcut=Настройки
@@ -104,6 +118,12 @@ russian.UninstallConfirm=&Удалить
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "autostart"; Description: "{cm:AutostartTask}"; GroupDescription: "{cm:AutostartGroup}"; Flags: unchecked
+
+[InstallDelete]
+; This Start-menu folder belongs to the product; [Icons] recreates the current shortcuts.
+Type: filesandordirs; Name: "{userprograms}\{#MyAppNameShort}"
+Type: files; Name: "{userdesktop}\{#MyAppNameShort}.lnk"
+Type: files; Name: "{commondesktop}\{#MyAppNameShort}.lnk"
 
 [Files]
 Source: "..\build\Release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
@@ -137,6 +157,11 @@ Type: dirifempty; Name: "{app}"
 [Code]
 const
   WM_CLOSE = 16;
+  SHCNE_ASSOCCHANGED = $08000000;
+  SHCNF_IDLIST = $0000;
+
+procedure SHChangeNotify(wEventId: Integer; uFlags: Cardinal; dwItem1: Integer; dwItem2: Integer);
+  external 'SHChangeNotify@shell32.dll stdcall';
 
 var
   GIsUpgrade: Boolean;
@@ -145,9 +170,7 @@ var
 
 function UninstallRegKey: String;
 begin
-  { AppId uses {{ in #define → single { after preprocess / SetupSetting. }
-  Result := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' +
-            ExpandConstant('{#SetupSetting("AppId")}') + '_is1';
+  Result := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{' + '{#MyAppGuid}' + '}_is1';
 end;
 
 function QueryUninstallString(out Value: String): Boolean;
@@ -159,14 +182,12 @@ begin
     Result := False;
 end;
 
-function QueryInstalledVersion: String;
+function QueryInstalledVersionRaw: String;
 begin
   Result := '';
   if not RegQueryStringValue(HKEY_CURRENT_USER, UninstallRegKey, 'DisplayVersion', Result) then
     RegQueryStringValue(HKEY_LOCAL_MACHINE, UninstallRegKey, 'DisplayVersion', Result);
   Result := Trim(Result);
-  if Result = '' then
-    Result := CustomMessage('VersionUnknown');
 end;
 
 function DetectUpgrade: Boolean;
@@ -178,9 +199,10 @@ end;
 
 function InitializeSetup: Boolean;
 begin
-  { Language may not be chosen yet — resolve DisplayVersion in InitializeWizard. }
   GIsUpgrade := DetectUpgrade;
   GInstalledVersion := '';
+  if GIsUpgrade then
+    GInstalledVersion := QueryInstalledVersionRaw;
   Result := True;
 end;
 
@@ -218,9 +240,9 @@ end;
 
 procedure InitializeWizard;
 begin
-  if GIsUpgrade then
-    GInstalledVersion := QueryInstalledVersion;
-  ApplyUpgradeWelcomeText;
+  { Language is known here; fill the localized fallback if DisplayVersion was empty. }
+  if GIsUpgrade and (GInstalledVersion = '') then
+    GInstalledVersion := CustomMessage('VersionUnknown');
 end;
 
 function ActiveAppLanguageCode: String;
@@ -241,6 +263,9 @@ begin
   Result := S;
   StringChangeEx(Result, '\', '\\', True);
   StringChangeEx(Result, '"', '\"', True);
+  StringChangeEx(Result, #13, '\r', True);
+  StringChangeEx(Result, #10, '\n', True);
+  StringChangeEx(Result, #9, '\t', True);
 end;
 
 procedure EnsureAppLanguageFromWizard;
@@ -270,35 +295,156 @@ begin
   SaveStringToFile(SettingsPath, Body, False);
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+function ExeIsLocked(const ExePath: String): Boolean;
+var
+  ProbePath: String;
+begin
+  Result := False;
+  if not FileExists(ExePath) then
+    Exit;
+  ProbePath := ExePath + '.update-lock';
+  DeleteFile(ProbePath);
+  if RenameFile(ExePath, ProbePath) then
+    RenameFile(ProbePath, ExePath)
+  else
+    Result := True;
+end;
+
+procedure StopRunningApp;
 var
   ExePath: String;
   ResultCode: Integer;
   Host: HWND;
+  Attempt: Integer;
+begin
+  ExePath := ExpandConstant('{app}\{#MyAppExeName}');
+  if FileExists(ExePath) then
+    Exec(ExePath, '--quit', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+
+  if ExeIsLocked(ExePath) then
+  begin
+    Host := FindWindowByClassName('{#MyAppHostClass}');
+    if Host <> 0 then
+      PostMessage(Host, WM_CLOSE, 0, 0);
+  end;
+
+  { Quiet-quit posts WM_CLOSE, which flushes settings.json / runtime.json first.
+    User data lives under Roaming AppData\DynamicIslandLux, not the install folder. }
+  for Attempt := 1 to 40 do
+  begin
+    if not ExeIsLocked(ExePath) then
+      Break;
+    Sleep(250);
+  end;
+
+  if ExeIsLocked(ExePath) then
+  begin
+    { Last resort if Uninit hung. Settings were already flushed on WM_CLOSE. }
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM "{#MyAppExeName}"', '', SW_HIDE,
+         ewWaitUntilTerminated, ResultCode);
+    Sleep(400);
+  end;
+end;
+
+function IsCurrentPackageItem(const Name: String): Boolean;
+begin
+  { Files this package installs. Anything else in the install folder is leftover from an older copy. }
+  Result :=
+    (CompareText(Name, ExpandConstant('{#MyAppExeName}')) = 0) or
+    (CompareText(Name, 'LICENSE') = 0) or
+    (CompareText(Name, 'LICENSE-MIT') = 0) or
+    (CompareText(Name, 'NOTICE') = 0) or
+    (CompareText(Name, 'INSTALL.txt') = 0) or
+    (CompareText(Name, 'RELEASE_NOTES.md') = 0);
+end;
+
+function IsKnownLuxLeftover(const Name: String): Boolean;
+var
+  Lower: String;
+begin
+  { Only drop known previous Lux binaries. Leave user-dropped files in place. }
+  Lower := Lowercase(Name);
+  Result :=
+    (CompareText(Name, 'DynamicIslandLux.exe') = 0) or
+    (CompareText(Name, 'Dynamic Island.exe') = 0) or
+    ((Pos('dynamicislandlux-portable-', Lower) = 1) and (Pos('.exe', Lower) > 0)) or
+    (CompareText(Name, 'Dynamic Island Lux.pdb') = 0);
+end;
+
+function IsKeptUserOrSetupItem(const Name: String): Boolean;
+begin
+  { logs = app data. unins000.* belongs to Setup and is rewritten by this install.
+    Add future persistent install-folder names here; every other leftover is removed. }
+  Result := (CompareText(Name, 'logs') = 0) or
+            (CompareText(Copy(Name, 1, 7), 'unins00') = 0);
+end;
+
+procedure RemoveObsoleteInstallFiles;
+var
+  AppDir: String;
+  FindRec: TFindRec;
+  FullPath: String;
+begin
+  AppDir := ExpandConstant('{app}');
+  if not DirExists(AppDir) then
+    Exit;
+
+  if FindFirst(AppDir + '\*', FindRec) then
+  try
+    repeat
+      if (FindRec.Name <> '.') and (FindRec.Name <> '..') and
+         IsKnownLuxLeftover(FindRec.Name) and
+         (not IsCurrentPackageItem(FindRec.Name)) and
+         (not IsKeptUserOrSetupItem(FindRec.Name)) then
+      begin
+        FullPath := AppDir + '\' + FindRec.Name;
+        if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+          DelTree(FullPath, True, True, True)
+        else
+          DeleteFile(FullPath);
+      end;
+    until not FindNext(FindRec);
+  finally
+    FindClose(FindRec);
+  end;
+end;
+
+procedure RefreshShellIcons;
+var
+  ResultCode: Integer;
+  Ie4uinit: String;
+begin
+  Ie4uinit := ExpandConstant('{sys}\ie4uinit.exe');
+  if FileExists(Ie4uinit) then
+  begin
+    Exec(Ie4uinit, '-ClearIconCache', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec(Ie4uinit, '-show', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
+  SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, 0, 0);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   NeedsRestart := False;
   Result := '';
 
   WizardForm.StatusLabel.Caption := CustomMessage('ClosingApp');
-
-  { Prefer the app's own --quit handoff (CopyData Quit → WM_CLOSE). }
-  ExePath := ExpandConstant('{app}\{#MyAppExeName}');
-  if FileExists(ExePath) then
-    Exec(ExePath, '--quit', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
-
-  { Fallback: close a still-visible host window by class name. }
-  Host := FindWindowByClassName('{#MyAppHostClass}');
-  if Host <> 0 then
-    PostMessage(Host, WM_CLOSE, 0, 0);
-
-  Sleep(400);
-  { CloseApplications=force still covers stubborn file locks. }
+  StopRunningApp;
+  if GIsUpgrade then
+    WizardForm.StatusLabel.Caption := CustomMessage('RemovingOld');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
+  begin
+    { New files are already in the install folder. Drop anything that is not part of this package. }
+    if GIsUpgrade then
+      WizardForm.StatusLabel.Caption := CustomMessage('RemovingOld');
+    RemoveObsoleteInstallFiles;
     EnsureAppLanguageFromWizard;
+    RefreshShellIcons;
+  end;
 end;
 
 function InitializeUninstall: Boolean;
@@ -379,21 +525,42 @@ var
   ExePath: String;
   ResultCode: Integer;
   Host: HWND;
+  Attempt: Integer;
 begin
   ExePath := ExpandConstant('{app}\{#MyAppExeName}');
   if FileExists(ExePath) then
     Exec(ExePath, '--quit', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
 
-  Host := FindWindowByClassName('{#MyAppHostClass}');
-  if Host <> 0 then
-    PostMessage(Host, WM_CLOSE, 0, 0);
+  if ExeIsLocked(ExePath) then
+  begin
+    Host := FindWindowByClassName('{#MyAppHostClass}');
+    if Host <> 0 then
+      PostMessage(Host, WM_CLOSE, 0, 0);
+  end;
 
-  Sleep(500);
+  { Quiet-quit flushes AppData settings before teardown. Do not delete Roaming
+    AppData unless the uninstall checkbox or DELETEUSERDATA opted in. }
+  for Attempt := 1 to 40 do
+  begin
+    if not ExeIsLocked(ExePath) then
+      Break;
+    Sleep(250);
+  end;
+
+  if ExeIsLocked(ExePath) then
+  begin
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM "{#MyAppExeName}"', '', SW_HIDE,
+         ewWaitUntilTerminated, ResultCode);
+    Sleep(400);
+  end;
 end;
 
 procedure PurgeUserData;
 begin
-  { Only when the uninstall checkbox (or /DELETEUSERDATA=1) opted in. }
+  { Only when the uninstall checkbox or /DELETEUSERDATA=1 opted in.
+    Settings, lyrics cache, and runtime live under Roaming AppData.
+    Install files and logs live under Local AppData.
+    Clipboard PNG exports in Pictures\DynamicIslandLux are left in place. }
   DelTree(ExpandConstant('{userappdata}\DynamicIslandLux'), True, True, True);
   DelTree(ExpandConstant('{localappdata}\DynamicIslandLux'), True, True, True);
 end;

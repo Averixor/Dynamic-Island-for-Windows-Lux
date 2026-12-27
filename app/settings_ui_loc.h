@@ -243,6 +243,9 @@ inline const wchar_t* SettingLabel(Lang lang, const wchar_t* key) {
   if (wcscmp(key, L"Behavior.AutoHideIdleSeconds") == 0) {
     return Pick(lang, L"Auto-hide", L"Автоприховування", L"Автоскрытие");
   }
+  if (wcscmp(key, L"Behavior.AutoHideStyle") == 0) {
+    return Pick(lang, L"Hidden marker", L"Позначка після ховання", L"Метка после скрытия");
+  }
   if (wcscmp(key, L"Behavior.ExpandMode") == 0) {
     return Pick(lang, L"Open on", L"Розкриття", L"Раскрытие");
   }
@@ -261,7 +264,7 @@ inline const wchar_t* SettingLabel(Lang lang, const wchar_t* key) {
                 L"Модификатор сквозных кликов");
   }
   if (wcscmp(key, L"Behavior.WheelStep") == 0) {
-    return Pick(lang, L"Volume step", L"Крок гучности", L"Шаг громкости");
+    return Pick(lang, L"Volume step", L"Крок гучності", L"Шаг громкости");
   }
   if (wcscmp(key, L"Behavior.AppBlacklist") == 0) {
     return Pick(lang, L"App blacklist (exe names)", L"Чорний список додатків (exe)",
@@ -346,13 +349,20 @@ inline const wchar_t* SettingLabel(Lang lang, const wchar_t* key) {
                 L"Контур прогресса таймера");
   }
   if (wcscmp(key, L"Indicators.PrivacyDots") == 0) {
-    return Pick(lang, L"Privacy dots", L"Індикатори приватності", L"Индикаторы приватности");
+    return Pick(lang, L"Mic and camera icons", L"Іконки мікрофона і камери",
+                L"Иконки микрофона и камеры");
   }
   if (wcscmp(key, L"Indicators.PrivacyDotsMic") == 0) {
-    return Pick(lang, L"Microphone dot", L"Крапка мікрофона", L"Точка микрофона");
+    return Pick(lang, L"Microphone", L"Мікрофон", L"Микрофон");
   }
   if (wcscmp(key, L"Indicators.PrivacyDotsCam") == 0) {
-    return Pick(lang, L"Camera dot", L"Крапка камери", L"Точка камеры");
+    return Pick(lang, L"Camera", L"Камера", L"Камера");
+  }
+  if (wcscmp(key, L"Indicators.Gps") == 0) {
+    return Pick(lang, L"GPS", L"GPS", L"GPS");
+  }
+  if (wcscmp(key, L"Indicators.Alarm") == 0) {
+    return Pick(lang, L"Alarm", L"Будильник", L"Будильник");
   }
   if (wcscmp(key, L"Themes.BackdropMaterial") == 0) {
     return Pick(lang, L"Backdrop material", L"Матеріал фону", L"Материал фона");
@@ -454,7 +464,10 @@ inline const wchar_t* SettingLabel(Lang lang, const wchar_t* key) {
     return Pick(lang, L"Progress", L"Прогрес", L"Прогресс");
   }
   if (wcscmp(key, L"Modules.CapsLock") == 0) {
-    return Pick(lang, L"Caps/Num Lock", L"Caps/Num Lock", L"Caps/Num Lock");
+    return Pick(lang, L"Caps Lock", L"Caps Lock", L"Caps Lock");
+  }
+  if (wcscmp(key, L"Modules.NumLock") == 0) {
+    return Pick(lang, L"Num Lock", L"Num Lock", L"Num Lock");
   }
   if (wcscmp(key, L"Modules.Weather") == 0) {
     return Pick(lang, L"Weather", L"Погода", L"Погода");
@@ -785,6 +798,15 @@ inline const wchar_t* EnumLabel(Lang lang, const SettingDef& def, size_t index) 
       return Pick(lang, L"Fri, 31 Oct", L"Пт, 31 жовт", L"Пт, 31 окт");
     }
   }
+  if (wcscmp(def.key, L"Behavior.AutoHideStyle") == 0) {
+    const wchar_t* v = def.enums[index].value;
+    if (_wcsicmp(v, L"strip") == 0) {
+      return Pick(lang, L"Strip", L"Смужка", L"Полоска");
+    }
+    if (_wcsicmp(v, L"snowflake") == 0) {
+      return Pick(lang, L"Strip with snowflake", L"Смужка зі сніжинкою", L"Полоска со снежинкой");
+    }
+  }
   if (wcscmp(def.key, L"Appearance.ProgressStyle") == 0 ||
       wcscmp(def.key, L"Animations.AnimationStyle") == 0 ||
       wcscmp(def.key, L"Animations.AnimationSpeed") == 0 ||
@@ -929,7 +951,7 @@ inline const wchar_t* CardTitle(Lang lang, SettingsCard card) {
   case SettingsCard::Progress:
     return Pick(lang, L"Progress", L"Прогрес", L"Прогресс");
   case SettingsCard::CapsLock:
-    return Pick(lang, L"Caps Lock", L"Caps Lock", L"Caps Lock");
+    return Pick(lang, L"Caps Lock / Num Lock", L"Caps Lock / Num Lock", L"Caps Lock / Num Lock");
   case SettingsCard::Weather:
     return Pick(lang, L"Weather", L"Погода", L"Погода");
   case SettingsCard::Calendar:

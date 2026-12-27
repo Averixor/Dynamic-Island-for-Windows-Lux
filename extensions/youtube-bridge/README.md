@@ -14,7 +14,7 @@ Copyright (c) 2026 Averixor and contributors. This extension is licensed under
 
 - Dynamic Island Lux running on Windows, with **YouTube / YouTube Music like bridge** enabled.
 - The port in the extension popup matching **Like bridge loopback port** (default **18473**).
-- A Chromium browser (Chrome, Edge, Brave, Opera, Vivaldi) or Firefox 115+.
+- A Chromium browser (Chrome, Edge, Brave, Opera, Vivaldi) or Firefox 109+.
 - The YouTube tab must stay loaded. A discarded tab does not run the content script.
 
 Installed YouTube and YouTube Music apps (Chrome/Edge PWAs) are normal `https://www.youtube.com` and `https://music.youtube.com` windows. The extension runs there when it is enabled in the **same browser profile** that installed the app.
@@ -38,11 +38,11 @@ Desktop players do not use this extension. Pear Desktop (`th-ch/youtube-music`) 
 
 ## Install on Firefox
 
-Firefox 115 and newer run this folder's Manifest V3 service worker (`background.service_worker` in `manifest.json`). `browser_specific_settings` gives the extension a stable id. `manifest.firefox.json` is the same document if a workflow expects a separate file. The extension uses `browser.runtime` promises in Firefox and callback messaging in Chromium.
+Firefox Manifest V3 uses an event-page `background.scripts` entry (Firefox 109+). Chromium still requires `background.service_worker`, so load `manifest.firefox.json` in Firefox and `manifest.json` in Chrome/Edge. The scripts are the same; Firefox also has a stable Gecko id. The extension uses `browser.runtime` promises in Firefox and callback messaging in Chromium.
 
 1. Open `about:debugging#/runtime/this-firefox`.
 2. Click **Load Temporary Add-on…**.
-3. Select `manifest.json` inside this folder.
+3. Select `manifest.firefox.json` inside this folder.
 4. Temporary add-ons are removed when Firefox exits. Load it again next launch, or package it for a permanent install with the id `dynamic-island-lux-bridge@local.invalid`.
 
 ## Change the port

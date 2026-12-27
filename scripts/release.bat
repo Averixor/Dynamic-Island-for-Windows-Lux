@@ -27,6 +27,10 @@ if errorlevel 1 (
   echo FAILED: index has staged changes. Commit notes and version first.
   exit /b 1
 )
+for /f "delims=" %%U in ('git status --porcelain') do (
+  echo FAILED: working tree is not clean. Commit or remove leftover files first.
+  exit /b 1
+)
 git rev-parse -q --verify "refs/tags/v%VER%" >nul 2>&1
 if not errorlevel 1 (
   echo FAILED: tag v%VER% already exists

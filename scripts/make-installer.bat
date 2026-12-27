@@ -64,6 +64,7 @@ if errorlevel 1 (
 )
 set "SUMS=dist\v%VER%\SHA256SUMS.txt"
 set "SETUP_LINE=%SHA256_HEX%  %INSTALLER%"
+set "PORTABLE=DynamicIslandLux-Portable-%VER%.exe"
 REM Rewrite sums: keep non-installer lines, append fresh installer hash.
 set "SUMS_TMP=%SUMS%.tmp"
 if exist "%SUMS_TMP%" del "%SUMS_TMP%"
@@ -72,6 +73,13 @@ if exist "%SUMS%" (
     echo %%L| findstr /I /C:"DynamicIslandLux-Setup-" /C:" %INSTALLER%" >nul
     if errorlevel 1 >>"%SUMS_TMP%" echo %%L
   )
+) else if exist "dist\v%VER%\%PORTABLE%" (
+  call "%~dp0_sha256.cmd" "dist\v%VER%\%PORTABLE%"
+  if errorlevel 1 (
+    echo FAILED: SHA256 of portable exe
+    exit /b 1
+  )
+  >>"%SUMS_TMP%" echo %SHA256_HEX%  %PORTABLE%
 )
 >>"%SUMS_TMP%" echo %SETUP_LINE%
 move /Y "%SUMS_TMP%" "%SUMS%" >nul

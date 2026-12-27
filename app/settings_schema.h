@@ -125,6 +125,11 @@ inline constexpr SettingEnumOption kProgressStyleEnums[] = {
     {L"bar", L"Bar"},
 };
 
+inline constexpr SettingEnumOption kAutoHideStyleEnums[] = {
+    {L"strip", L"Strip"},
+    {L"snowflake", L"Snowflake"},
+};
+
 inline constexpr SettingEnumOption kAnimationStyleEnums[] = {
     {L"smooth", L"Smooth"},
     {L"default", L"Default"},
@@ -251,6 +256,8 @@ inline constexpr SettingDef kSettingSchema[] = {
     {L"Behavior.AlwaysOnTop", SettingType::Bool, SettingGroup::Behavior, L"1", 0, 1, nullptr, 0},
     {L"Behavior.AutoHideIdleSeconds", SettingType::Int, SettingGroup::Behavior, L"0", -1,
      kMaxAutoHideSeconds, nullptr, 0},
+    {L"Behavior.AutoHideStyle", SettingType::Enum, SettingGroup::Behavior, L"strip", 0, 0,
+     kAutoHideStyleEnums, sizeof(kAutoHideStyleEnums) / sizeof(kAutoHideStyleEnums[0])},
     {L"Behavior.ExpandMode", SettingType::Enum, SettingGroup::Behavior, L"both", 0, 0,
      kExpandModeEnums, sizeof(kExpandModeEnums) / sizeof(kExpandModeEnums[0])},
     {L"Behavior.UnhideOnHover", SettingType::Bool, SettingGroup::Behavior, L"1", 0, 1, nullptr, 0},
@@ -303,10 +310,12 @@ inline constexpr SettingDef kSettingSchema[] = {
     {L"Themes.FontFamily", SettingType::Enum, SettingGroup::Themes, L"", 0, 0, kFontFamilyEnums, 1},
     {L"Themes.CalendarAccent", SettingType::Enum, SettingGroup::Themes, L"accent", 0, 0,
      kCalendarAccentEnums, sizeof(kCalendarAccentEnums) / sizeof(kCalendarAccentEnums[0])},
+    {L"Indicators.Alarm", SettingType::Bool, SettingGroup::Indicators, L"1", 0, 1, nullptr, 0},
+    {L"Indicators.Gps", SettingType::Bool, SettingGroup::Indicators, L"1", 0, 1, nullptr, 0},
     {L"Indicators.PrivacyDots", SettingType::Bool, SettingGroup::Indicators, L"1", 0, 1, nullptr, 0},
-    {L"Indicators.PrivacyDotsMic", SettingType::Bool, SettingGroup::Indicators, L"1", 0, 1, nullptr,
-     0},
     {L"Indicators.PrivacyDotsCam", SettingType::Bool, SettingGroup::Indicators, L"1", 0, 1, nullptr,
+     0},
+    {L"Indicators.PrivacyDotsMic", SettingType::Bool, SettingGroup::Indicators, L"1", 0, 1, nullptr,
      0},
     {L"General.Language", SettingType::Enum, SettingGroup::General, L"uk", 0, 0, kLanguageEnums,
      sizeof(kLanguageEnums) / sizeof(kLanguageEnums[0])},
@@ -328,6 +337,7 @@ inline constexpr SettingDef kSettingSchema[] = {
     {L"Modules.StatusCountdownProgress", SettingType::Bool, SettingGroup::Modules, L"0", 0, 1,
      nullptr, 0},
     {L"Modules.CapsLock", SettingType::Bool, SettingGroup::Modules, L"1", 0, 1, nullptr, 0},
+    {L"Modules.NumLock", SettingType::Bool, SettingGroup::Modules, L"1", 0, 1, nullptr, 0},
     {L"Modules.Weather", SettingType::Bool, SettingGroup::Modules, L"1", 0, 1, nullptr, 0},
     {L"Modules.WeatherCity", SettingType::String, SettingGroup::Modules, L"", 0, 0, nullptr, 0},
     // Blank WeatherCity would otherwise let wttr.in infer location from IP — opt-in only.

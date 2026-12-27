@@ -26,6 +26,21 @@ jobs:
         shell: pwsh
         run: ./scripts/test-app.ps1
 
+      - name: Smoke schema backdrop
+        shell: pwsh
+        run: |
+          & './build/Release/Dynamic Island Lux.exe' --smoke-test
+
+      - name: Smoke blur backdrop
+        shell: pwsh
+        run: |
+          & './build/Release/Dynamic Island Lux.exe' --smoke-test --backdrop=blur
+
+      - name: Smoke acrylic backdrop
+        shell: pwsh
+        run: |
+          & './build/Release/Dynamic Island Lux.exe' --smoke-test --backdrop=acrylic
+
       - name: Validate YouTube bridge extension
         shell: pwsh
         run: |

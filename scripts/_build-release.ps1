@@ -50,6 +50,10 @@ try {
         Write-Host "Release version $previous -> $version"
         $part = $match.Groups[3]
         Set-LuxReleaseText $cmake $source ($source.Remove($part.Index, $part.Length).Insert($part.Index, "$patch"))
+        $iss = Join-Path $root 'installer\DynamicIslandLux.iss'
+        $issText = [IO.File]::ReadAllText($iss)
+        $issUpdated = [regex]::Replace($issText, '(?m)^(\s*#define MyAppVersion ")[^"]+(")', ('${1}' + $version + '${2}'))
+        if ($issUpdated -cne $issText) { Set-LuxReleaseText $iss $issText $issUpdated }
         $text = [IO.File]::ReadAllText($notes)
         $date = Get-Date -Format 'yyyy-MM-dd'
         $updated = $text -replace ('(?m)^(# Dynamic Island for Windows Lux .*?v)' + [regex]::Escape($previous) + '(?=\r?$)'), ('${1}' + $version)

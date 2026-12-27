@@ -33,7 +33,7 @@ Living pill overlay for Windows 10 / 11, inspired by the iPhone Dynamic Island. 
 3. Optional: enable **Start with Windows** in the wizard or later in Settings.
 4. Tray icon appears — right-click for **Settings…** / **Show island**.
 
-To update an existing install, run a newer installer exe — the wizard detects the previous version, keeps settings, closes the running app, and replaces files in place (`/SILENT` works too).
+To update an existing install, run a newer installer exe — the wizard detects the previous version, keeps settings, closes the running app, removes the old program files and shortcuts, and installs the new version in the same folder (`/SILENT` works too).
 
 ### Portable
 

@@ -18,6 +18,9 @@
 // runtime.json (smoke / --test-json / --ephemeral must not mutate user prefs).
 bool SettingsStoreInit(bool ephemeral = false);
 void SettingsStoreShutdown();
+// Persist dirty settings.json / runtime.json without tearing the store down.
+// Safe to call from WM_CLOSE / WM_QUERYENDSESSION before a possible force-kill.
+bool SettingsStoreFlush();
 void SettingsStoreReload();
 // Persist g_user when dirty. Returns true if disk matches memory (including
 // already-clean / ephemeral). False only when a needed write failed.

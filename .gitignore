@@ -7,6 +7,9 @@ build_output/
 /out/
 /cmake-build-*/
 app/out/
+/obj/
+/bin/
+/build_output/
 **/CMakeFiles/
 **/CMakeCache.txt
 **/cmake_install.cmake
@@ -30,6 +33,7 @@ ipch/
 *.pdb
 *.ilk
 *.obj
+lux-wasapi-*.obj
 *.lib
 *.exp
 *.idb
@@ -46,6 +50,10 @@ ipch/
 # Local editor overrides (shared .vscode/settings.json is tracked)
 *.code-workspace
 .idea/
+
+# Python generator cache
+__pycache__/
+*.pyc
 
 # Temp / crash leftovers from atomic writers
 *.tmp

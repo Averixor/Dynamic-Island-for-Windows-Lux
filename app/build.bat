@@ -115,6 +115,9 @@ echo.
 echo Built: %EXE%
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\test-app.ps1" -Path "%EXE%"
 if errorlevel 1 exit /b %ERRORLEVEL%
+echo === version fallbacks ===
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\scripts\_check-version-sync.ps1"
+if errorlevel 1 exit /b %ERRORLEVEL%
 echo.
 echo build.bat OK - next: scripts\make-release-assets.bat  (or scripts\release.bat)
 exit /b 0

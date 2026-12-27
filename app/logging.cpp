@@ -45,6 +45,8 @@ void CloseLogFileUnlocked() {
   }
 }
 
+bool OpenLogFileUnlocked(const std::wstring& path);
+
 void RotateIfNeededUnlocked(const std::wstring& path) {
   WIN32_FILE_ATTRIBUTE_DATA fad = {};
   if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) {
@@ -59,9 +61,15 @@ void RotateIfNeededUnlocked(const std::wstring& path) {
   const std::wstring bak2 = path + L".2";
   const std::wstring bak1 = path + L".1";
   DeleteFileW(bak2.c_str());
-  MoveFileExW(bak1.c_str(), bak2.c_str(), MOVEFILE_REPLACE_EXISTING);
+  if (!MoveFileExW(bak1.c_str(), bak2.c_str(), MOVEFILE_REPLACE_EXISTING) &&
+      GetLastError() != ERROR_FILE_NOT_FOUND) {
+    OutputDebugStringW(L"Dynamic Island Lux: log rotate could not move lux.log.1\r\n");
+  }
   CloseLogFileUnlocked();
-  MoveFileExW(path.c_str(), bak1.c_str(), MOVEFILE_REPLACE_EXISTING);
+  if (!MoveFileExW(path.c_str(), bak1.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+    OutputDebugStringW(L"Dynamic Island Lux: log rotate could not archive lux.log; keeping live file\r\n");
+    OpenLogFileUnlocked(path);
+  }
 }
 
 bool OpenLogFileUnlocked(const std::wstring& path) {
@@ -69,6 +77,9 @@ bool OpenLogFileUnlocked(const std::wstring& path) {
     return true;
   }
   g_logFile = _wfsopen(path.c_str(), L"a+, ccs=UTF-8", _SH_DENYWR);
+  if (!g_logFile) {
+    OutputDebugStringW(L"Dynamic Island Lux: could not open lux.log\r\n");
+  }
   return g_logFile != nullptr;
 }
 

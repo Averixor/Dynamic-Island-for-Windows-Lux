@@ -88,6 +88,10 @@ struct AppState {
 AppState& GetApp();
 AppOptions ParseCommandLine(int argc, wchar_t** argv);
 bool AcquireSingleInstance(AppState& app);
+// True when CreateMutexW succeeded and the name was already owned.
+// lastError must be captured immediately after CreateMutexW.
+bool SingleInstanceMutexAlreadyExists(HANDLE mutex, DWORD lastError);
+bool SingleInstanceMutexSelfTest();
 void SignalAppReady(AppState& app);
 bool NotifyRunningInstance(CopyDataCommand cmd);
 void RegisterTrayIcon(AppState& app);

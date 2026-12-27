@@ -687,6 +687,20 @@ bool SettingsStoreInit(bool ephemeral) {
   return true;
 }
 
+bool SettingsStoreFlush() {
+  if (g_ephemeral.load()) {
+    return true;
+  }
+  bool ok = true;
+  if (g_runtimeDirty.load()) {
+    ok = RuntimeSave() && ok;
+  }
+  if (g_userDirty.load()) {
+    ok = SettingsStoreSaveUser() && ok;
+  }
+  return ok;
+}
+
 void SettingsStoreShutdown() {
   CancelRuntimeFlushTimer();
   if (!g_ephemeral.load()) {
@@ -1057,6 +1071,10 @@ bool SettingsStoreSelfTestJson() {
                            &nestedRound) ||
       nestedRound[L"Themes.BackdropMaterial"] != L"acrylic") {
     LUX_LOGE(L"JSON self-test: nested value should be skipped");
+    return false;
+  }
+  if (!SettingsStoreFlush()) {
+    LUX_LOGE(L"JSON self-test: SettingsStoreFlush failed");
     return false;
   }
   LUX_LOGI(L"JSON self-test PASS");

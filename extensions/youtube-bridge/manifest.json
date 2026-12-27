@@ -24,11 +24,5 @@
   "action": {
     "default_popup": "popup.html",
     "default_title": "Dynamic Island Lux Bridge"
-  },
-  "browser_specific_settings": {
-    "gecko": {
-      "id": "dynamic-island-lux-bridge@local.invalid",
-      "strict_min_version": "115.0"
-    }
   }
 }

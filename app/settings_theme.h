@@ -22,6 +22,8 @@ struct SettingsThemeSource {
   std::wstring customAccent;
   bool adaptive = false;
   COLORREF systemAccent = RGB(76, 201, 240);
+  COLORREF adaptiveSample = RGB(76, 201, 240);
+  COLORREF autoAccent = RGB(76, 201, 240);
   bool highContrast = false;
 };
 
@@ -70,6 +72,8 @@ bool SettingsControlIsEnabled(const wchar_t* key, const SettingsValueLookup& loo
 bool SettingsThemeActiveMenuIsLight();
 
 COLORREF SettingsThemeSystemAccent();
+COLORREF SettingsThemeSampleWallpaper();
+COLORREF SettingsThemeAutoAccent();
 bool SettingsThemeTryParseHex(const wchar_t* text, COLORREF* out);
 void ApplySettingsWindowChrome(HWND hwnd, const SettingsDialogPalette& palette);
 void AllowSettingsControlDarkMode(HWND hwnd, bool dark);

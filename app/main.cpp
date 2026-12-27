@@ -124,9 +124,24 @@ bool IsTrustedCopyDataSender(HWND sender) {
       selfPath.resize(n);
       break;
     }
+    if (selfPath.size() >= 32768) {
+      return false;
+    }
     selfPath.resize(selfPath.size() * 2);
   }
   return _wcsicmp(senderPath.c_str(), selfPath.c_str()) == 0;
+}
+
+void CleanupProcessHandles(AppState& app) {
+  UnregisterTrayIcon(app);
+  if (app.readyEvent) {
+    CloseHandle(app.readyEvent);
+    app.readyEvent = nullptr;
+  }
+  if (app.singleInstanceMutex) {
+    CloseHandle(app.singleInstanceMutex);
+    app.singleInstanceMutex = nullptr;
+  }
 }
 
 void BringSettingsForward(HWND settings) {
@@ -209,6 +224,7 @@ LRESULT CALLBACK HostWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
       PostMessageW(hwnd, WM_APP_SHOW_ISLAND, 0, 0);
       break;
     case CopyDataCommand::Quit:
+      SettingsStoreFlush();
       PostMessageW(hwnd, WM_CLOSE, 0, 0);
       break;
     default:
@@ -250,16 +266,22 @@ LRESULT CALLBACK HostWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
     }
     return 0;
   case WM_QUERYENDSESSION:
+    SettingsStoreFlush();
     return TRUE;
   case WM_ENDSESSION:
     if (wParam) {
       if (IsWindow(app.settingsHwnd)) {
         EndDialog(app.settingsHwnd, IDCANCEL);
       }
+      LuxOverlay_Uninit(app);
+      UnregisterTrayIcon(app);
       SettingsStoreShutdown();
+      CleanupProcessHandles(app);
+      LuxLogShutdown();
     }
     return 0;
   case WM_CLOSE:
+    SettingsStoreFlush();
     if (IsWindow(app.settingsHwnd)) {
       EndDialog(app.settingsHwnd, IDCANCEL);
       PostMessageW(hwnd, WM_CLOSE, 0, 0);
@@ -339,8 +361,11 @@ AppOptions ParseCommandLine(int argc, wchar_t** argv) {
   return opt;
 }
 
+bool SingleInstanceMutexAlreadyExists(HANDLE mutex, DWORD lastError) {
+  return mutex != nullptr && lastError == ERROR_ALREADY_EXISTS;
+}
+
 bool AcquireSingleInstance(AppState& app) {
-  SetLastError(0);
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   SECURITY_ATTRIBUTES security = {};
   SECURITY_ATTRIBUTES* securityPtr = nullptr;
@@ -350,14 +375,17 @@ bool AcquireSingleInstance(AppState& app) {
     security.bInheritHandle = FALSE;
     securityPtr = &security;
   }
+  // SecurityForCurrentUser and descriptor setup may clobber LastError.
+  SetLastError(0);
   app.singleInstanceMutex = CreateMutexW(securityPtr, TRUE, g_mutexName.c_str());
+  const DWORD createError = GetLastError();
   if (descriptor) {
     LocalFree(descriptor);
   }
   if (!app.singleInstanceMutex) {
     return false;
   }
-  if (GetLastError() == ERROR_ALREADY_EXISTS) {
+  if (SingleInstanceMutexAlreadyExists(app.singleInstanceMutex, createError)) {
     CloseHandle(app.singleInstanceMutex);
     app.singleInstanceMutex = nullptr;
     return false;
@@ -381,6 +409,31 @@ bool AcquireSingleInstance(AppState& app) {
     return false;
   }
   return true;
+}
+
+bool SingleInstanceMutexSelfTest() {
+  const std::wstring name =
+      L"Local\\DynamicIslandLux-mutex-selftest-" + std::to_wstring(GetCurrentProcessId());
+  SetLastError(ERROR_ACCESS_DENIED);
+  HANDLE first = CreateMutexW(nullptr, TRUE, name.c_str());
+  const DWORD firstError = GetLastError();
+  if (!first || SingleInstanceMutexAlreadyExists(first, firstError)) {
+    if (first) {
+      CloseHandle(first);
+    }
+    return false;
+  }
+  // Poison LastError the way SecurityForCurrentUser can, then capture immediately.
+  SetLastError(ERROR_INVALID_PARAMETER);
+  SetLastError(0);
+  HANDLE second = CreateMutexW(nullptr, TRUE, name.c_str());
+  const DWORD secondError = GetLastError();
+  const bool already = SingleInstanceMutexAlreadyExists(second, secondError);
+  if (second) {
+    CloseHandle(second);
+  }
+  CloseHandle(first);
+  return already;
 }
 
 void SignalAppReady(AppState& app) {
@@ -543,20 +596,6 @@ void NotifyTrayBalloon(const wchar_t* title, const wchar_t* text) {
   wcsncpy_s(nid.szInfo, text, _TRUNCATE);
   Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
-
-namespace {
-void CleanupProcessHandles(AppState& app) {
-  UnregisterTrayIcon(app);
-  if (app.readyEvent) {
-    CloseHandle(app.readyEvent);
-    app.readyEvent = nullptr;
-  }
-  if (app.singleInstanceMutex) {
-    CloseHandle(app.singleInstanceMutex);
-    app.singleInstanceMutex = nullptr;
-  }
-}
-}  // namespace
 
 static bool IdleVisibilitySelfTest() {
   IdleVisibility idle{0.0};
@@ -744,7 +783,7 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
 
   if (options.testJson) {
     const bool jsonOk = SettingsStoreSelfTestJson() && SettingsThemeSelfTest() && MediaLikeBridgeSelfTest() &&
-                        SettingsDialogSelfTest();
+                        SettingsDialogSelfTest() && SingleInstanceMutexSelfTest();
     const wchar_t* zoneFailure = nullptr;
     const bool zoneOk = IslandZoneSelfTest(&zoneFailure);
     if (!zoneOk) {
@@ -891,14 +930,21 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
   SignalAppReady(g_app);
 
   MSG msg = {};
-  while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+  BOOL got = FALSE;
+  while ((got = GetMessageW(&msg, nullptr, 0, 0)) > 0) {
     TranslateMessage(&msg);
     DispatchMessageW(&msg);
+  }
+  if (got == -1) {
+    LUX_LOGE(L"GetMessageW failed (%lu)", GetLastError());
   }
 
   LuxOverlay_Uninit(g_app);
   SettingsStoreShutdown();
   CleanupProcessHandles(g_app);
   LuxLogShutdown();
+  if (got == -1) {
+    return static_cast<int>(LuxExitCode::InitFailure);
+  }
   return static_cast<int>(msg.wParam);
 }

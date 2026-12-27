@@ -238,12 +238,19 @@ namespace IdleStripLayout {
     constexpr float kSlotGap = 9.0f;
     constexpr float kDividerWidth = 1.0f;
     constexpr float kDividerInsetY = 9.0f;
-    constexpr float kPrivacyReserve = 28.0f;
     constexpr float kHeight = 44.0f;
     constexpr float kClockFontSize = 20.5f;
     constexpr float kMinWidth = 72.0f;
     constexpr float kMaxWidth = 280.0f;
     constexpr float kWidthQuantum = 2.0f;
+}
+namespace HideRemnantLayout {
+    constexpr float kStripWidth = 96.0f;
+    constexpr float kStripHeight = 7.0f;
+    constexpr float kThread = 22.0f;
+    constexpr float kFlakeRadius = 9.5f;
+    constexpr float kHang = kThread + kFlakeRadius * 2.0f + 8.0f;
+    constexpr float kSwayPad = 16.0f;
 }
 namespace MediaPillLayout {
     constexpr float kBaseWidth = 150.0f;
@@ -339,6 +346,7 @@ enum class IslandKind {
     Brightness,
     BatteryLow,
     CapsLock,
+    Status,
     Device,
     Bluetooth,
     Timer,
@@ -381,6 +389,10 @@ enum class AnimationStyle {
 enum class ProgressStyle {
     Slim,
     Bar,
+};
+enum class AutoHideStyle {
+    Strip,
+    Snowflake,
 };
 enum class ClickThroughModifier {
     Ctrl,
@@ -503,7 +515,7 @@ inline PerfTuning TuningFor(PerformanceProfile profile) {
         return PerfTuning{30, 30.0, 15.0, 2.0, 10.0, 30.0, 2.0, 8.0, 4.0, 1500, 2000, 4000};
     case PerformanceProfile::Performance:
         // Uncapped auto follows the monitor; continuous media still clamps below.
-        return PerfTuning{0, 60.0, 30.0, 0.75, 5.0, 10.0, 1.0, 4.0, 1.5, 750, 800, 2000};
+        return PerfTuning{0, 60.0, 30.0, 0.75, 5.0, 10.0, 1.0, 4.0, 0.75, 750, 800, 2000};
     case PerformanceProfile::Balanced:
     default:
         // Cap auto FPS at 60 so high-refresh monitors (144/240) do not keep the
@@ -545,6 +557,9 @@ struct Settings {
     bool privacyDotsCam = true;
     bool privacyDotsPulse = true;
     bool capsLock = true;
+    bool numLock = true;
+    bool gpsIndicator = true;
+    bool alarmIndicator = true;
     bool timerEnabled = true;
     bool timerContourProgress = true;
     bool useDirectComposition = false;
@@ -579,6 +594,7 @@ struct Settings {
     int lyricsCacheMaxMB = 25;
     bool mediaTabLyrics = false;
     int autoHideIdleSeconds = 0;
+    AutoHideStyle autoHideStyle = AutoHideStyle::Strip;
     bool autoHideFullscreen = true;
     SplitWheelAction splitWheelAction = SplitWheelAction::Off;
     int wheelStep = 2;
@@ -816,9 +832,12 @@ struct SystemSnapshot {
     bool charging = false;
     bool micActive = false;
     bool cameraActive = false;
+    bool gpsActive = false;
+    bool alarmArmed = false;
     std::wstring foregroundTitle;
     std::wstring micApp;
     std::wstring cameraApp;
+    std::wstring gpsApp;
 };
 struct Activity {
     IslandKind kind = IslandKind::Idle;
@@ -3270,6 +3289,9 @@ void LoadSettings() {
     next.battery = AppSettingGetInt(L"Modules.Battery") != 0;
     next.progress = AppSettingGetInt(L"Modules.Progress") != 0;
     next.capsLock = AppSettingGetInt(L"Modules.CapsLock") != 0;
+    next.numLock = AppSettingGetInt(L"Modules.NumLock") != 0;
+    next.gpsIndicator = AppSettingGetInt(L"Indicators.Gps") != 0;
+    next.alarmIndicator = AppSettingGetInt(L"Indicators.Alarm") != 0;
     next.timerEnabled = AppSettingGetInt(L"Modules.TimerModule") != 0;
     next.hideShowHotkeyEnabled = AppSettingGetInt(L"Shortcuts.HideShowHotkeyEnabled") != 0;
     const std::wstring hotkeyModStr = GetStringSettingCopy(L"Shortcuts.HideShowModifiers");
@@ -3519,6 +3541,9 @@ void LoadSettings() {
     }
     const std::wstring hideSec = GetStringSettingWithFallback(L"Behavior.AutoHideIdleSeconds", L"Appearance.AutoHideIdleSeconds");
     next.autoHideIdleSeconds = hideSec.empty() ? 0 : ClampAutoHideSeconds(_wtoi(hideSec.c_str()));
+    next.autoHideStyle = EqualsNoCase(GetStringSettingCopy(L"Behavior.AutoHideStyle"), L"snowflake")
+                             ? AutoHideStyle::Snowflake
+                             : AutoHideStyle::Strip;
     next.unhideOnHover = AppSettingGetInt(L"Behavior.UnhideOnHover") != 0;
     next.alwaysOnTop = AppSettingGetInt(L"Behavior.AlwaysOnTop") != 0;
     {
@@ -5235,8 +5260,14 @@ struct LayoutInput {
     float pad = 40.0f;
     float paginationReserve = 0.0f;
     float minSide = 72.0f;
+    float minLeft = 0.0f;
+    float minRight = 0.0f;
     bool hangFromTop = false;
 };
+inline float SideMinWidth(const LayoutInput& in, bool right) {
+    const float specific = right ? in.minRight : in.minLeft;
+    return specific > 0.0f ? specific : in.minSide;
+}
 inline float SideTop(const LayoutInput& in, float sideHeight) {
     if (in.hangFromTop) {
         return in.top;
@@ -5245,12 +5276,13 @@ inline float SideTop(const LayoutInput& in, float sideHeight) {
 }
 inline bool PlaceOnLeft(const LayoutInput& in, float wantWidth, float wantHeight, bool mirrored,
                         PlacedSide* out) {
+    const float minWidth = SideMinWidth(in, false);
     const float room = in.centerLeft - in.gap - in.pad;
-    if (!out || room < in.minSide || wantWidth < 1.0f || wantHeight < 1.0f) {
+    if (!out || room < minWidth || wantWidth < 1.0f || wantHeight < 1.0f) {
         return false;
     }
     const float width = wantWidth < room ? wantWidth : room;
-    if (width < in.minSide) {
+    if (width < minWidth) {
         return false;
     }
     out->present = true;
@@ -5265,12 +5297,13 @@ inline bool PlaceOnRight(const LayoutInput& in, float wantWidth, float wantHeigh
                          PlacedSide* out) {
     const float centerRight = in.centerLeft + in.centerWidth;
     const float rightGap = in.gap + (in.paginationReserve > 0.0f ? in.paginationReserve : 0.0f);
+    const float minWidth = SideMinWidth(in, true);
     const float room = (in.stageWidth - in.pad) - (centerRight + rightGap);
-    if (!out || room < in.minSide || wantWidth < 1.0f || wantHeight < 1.0f) {
+    if (!out || room < minWidth || wantWidth < 1.0f || wantHeight < 1.0f) {
         return false;
     }
     const float width = wantWidth < room ? wantWidth : room;
-    if (width < in.minSide) {
+    if (width < minWidth) {
         return false;
     }
     out->present = true;
@@ -5488,6 +5521,33 @@ bool RunSelfTest(const wchar_t** failure) {
         rightEdgeBoth.messenger.present || !Near(rightEdgeBoth.center.left, 750.0f) ||
         !InsideStage(topRight, rightEdgeBoth.technical)) {
         return fail(L"top-right anchor let the messenger pill push the center island");
+    }
+    LayoutInput statusAndToast = centered;
+    statusAndToast.minSide = 72.0f;
+    statusAndToast.minRight = 28.0f;
+    statusAndToast.wantLeft = true;
+    statusAndToast.leftWidth = 80.0f;
+    statusAndToast.leftHeight = 44.0f;
+    statusAndToast.wantRight = true;
+    statusAndToast.rightWidth = 32.0f;
+    statusAndToast.rightHeight = 36.0f;
+    const ZoneLayout toastWithStatus = Place(statusAndToast);
+    if (!toastWithStatus.technical.present || toastWithStatus.technical.width + 0.05f < 72.0f) {
+        return fail(L"status pill lowered the left notice minimum below 72px");
+    }
+    LayoutInput statusOnly = centered;
+    statusOnly.minSide = 72.0f;
+    statusOnly.minLeft = 28.0f;
+    statusOnly.minRight = 28.0f;
+    statusOnly.wantLeft = false;
+    statusOnly.wantRight = true;
+    statusOnly.rightWidth = 32.0f;
+    statusOnly.rightHeight = 36.0f;
+    statusOnly.centerLeft = statusOnly.stageWidth - statusOnly.pad - statusOnly.centerWidth;
+    const ZoneLayout mirroredStatus = Place(statusOnly);
+    if (!mirroredStatus.messenger.present || !mirroredStatus.messenger.mirrored ||
+        mirroredStatus.messenger.width + 0.05f < 28.0f) {
+        return fail(L"mirrored status pill could not use the 28px left minimum");
     }
     auto transportClear = [&](float width, int slots, bool lyrics, const wchar_t* message) {
         MediaControlRow row;
@@ -10065,11 +10125,246 @@ bool IsDeviceActiveViaRegistry(const wchar_t* capability, std::wstring* outAppNa
     }
     return isActive;
 }
+bool IsCaptureSessionActive(std::wstring* outAppName = nullptr) {
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                IID_PPV_ARGS(&enumerator))) ||
+        !enumerator) {
+        return false;
+    }
+    ComPtr<IMMDeviceCollection> devices;
+    if (FAILED(enumerator->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &devices)) || !devices) {
+        return false;
+    }
+    UINT deviceCount = 0;
+    devices->GetCount(&deviceCount);
+    const DWORD selfPid = GetCurrentProcessId();
+    for (UINT i = 0; i < deviceCount; ++i) {
+        ComPtr<IMMDevice> device;
+        if (FAILED(devices->Item(i, &device)) || !device) {
+            continue;
+        }
+        ComPtr<IAudioSessionManager2> manager;
+        if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
+                                    reinterpret_cast<void**>(manager.GetAddressOf()))) ||
+            !manager) {
+            continue;
+        }
+        ComPtr<IAudioSessionEnumerator> sessions;
+        if (FAILED(manager->GetSessionEnumerator(&sessions)) || !sessions) {
+            continue;
+        }
+        int sessionCount = 0;
+        sessions->GetCount(&sessionCount);
+        for (int s = 0; s < sessionCount; ++s) {
+            ComPtr<IAudioSessionControl> control;
+            if (FAILED(sessions->GetSession(s, &control)) || !control) {
+                continue;
+            }
+            AudioSessionState sessionState = AudioSessionStateInactive;
+            if (FAILED(control->GetState(&sessionState)) ||
+                sessionState == AudioSessionStateExpired) {
+                continue;
+            }
+            DWORD pid = 0;
+            ComPtr<IAudioSessionControl2> control2;
+            if (FAILED(control.As(&control2)) || !control2 || FAILED(control2->GetProcessId(&pid))) {
+                continue;
+            }
+            if (pid == 0 || pid == selfPid) {
+                continue;
+            }
+            HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            const bool livePid = process != nullptr || GetLastError() == ERROR_ACCESS_DENIED;
+            if (process) {
+                CloseHandle(process);
+            }
+            if (!livePid) {
+                continue;
+            }
+            // Chrome and Cursor keep leftover Inactive capture sessions with peak 0.
+            // Live waveIn capture can stay Inactive with a small peak. Muted live
+            // capture can have peak 0, so a session that was Active recently still counts.
+            static std::unordered_map<DWORD, ULONGLONG> s_captureActiveAt;
+            const ULONGLONG nowTick = GetTickCount64();
+            constexpr float kCapturePeakEpsilon = 0.00001f;
+            constexpr ULONGLONG kCaptureRecentMs = 1500;
+            float peak = 0.0f;
+            ComPtr<IAudioMeterInformation> meter;
+            if (SUCCEEDED(control.As(&meter)) && meter) {
+                meter->GetPeakValue(&peak);
+            }
+            if (sessionState == AudioSessionStateActive) {
+                s_captureActiveAt[pid] = nowTick;
+            } else {
+                const auto seen = s_captureActiveAt.find(pid);
+                const bool recentlyActive =
+                    seen != s_captureActiveAt.end() && nowTick >= seen->second &&
+                    (nowTick - seen->second) <= kCaptureRecentMs;
+                if (peak <= kCapturePeakEpsilon && !recentlyActive) {
+                    continue;
+                }
+            }
+            for (auto it = s_captureActiveAt.begin(); it != s_captureActiveAt.end();) {
+                if (nowTick < it->second || nowTick - it->second > 8000) {
+                    it = s_captureActiveAt.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            if (outAppName && outAppName->empty()) {
+                std::wstring image;
+                if (ProcessImageNameForPid(pid, &image) && !image.empty()) {
+                    const size_t slash = image.find_last_of(L"\\/");
+                    *outAppName = slash == std::wstring::npos ? image : image.substr(slash + 1);
+                }
+            }
+            return true;
+        }
+    }
+    return false;
+}
 bool IsMicrophoneActive(std::wstring* outAppName = nullptr) {
-    return IsDeviceActiveViaRegistry(L"microphone", outAppName);
+    if (IsDeviceActiveViaRegistry(L"microphone", outAppName)) {
+        return true;
+    }
+    return IsCaptureSessionActive(outAppName);
 }
 bool IsCameraActive(std::wstring* outAppName = nullptr) {
     return IsDeviceActiveViaRegistry(L"webcam", outAppName);
+}
+bool IsLocationActive(std::wstring* outAppName = nullptr) {
+    return IsDeviceActiveViaRegistry(L"location", outAppName);
+}
+bool LockKeyOn(int vk) {
+    // GetKeyState low bit is the toggle. GetAsyncKeyState low bit is "pressed since last call".
+    if ((GetKeyState(vk) & 0x0001) != 0) {
+        return true;
+    }
+    BYTE keys[256] = {};
+    return GetKeyboardState(keys) && (keys[vk] & 0x01) != 0;
+}
+int CountStatusIndicators(const SharedState& state, const Settings& settings) {
+    int count = 0;
+    if (settings.capsLock && state.capsLock.capsOn) {
+        ++count;
+    }
+    if (settings.numLock && state.capsLock.numOn) {
+        ++count;
+    }
+    if (settings.privacyDots && settings.privacyDotsMic && state.system.micActive) {
+        ++count;
+    }
+    if (settings.privacyDots && settings.privacyDotsCam && state.system.cameraActive) {
+        ++count;
+    }
+    if (settings.gpsIndicator && state.system.gpsActive) {
+        ++count;
+    }
+    if (settings.alarmIndicator &&
+        (state.timer.active || state.timer.running || state.timer.justFinished || state.system.alarmArmed)) {
+        ++count;
+    }
+    return count;
+}
+float StatusPillWidth(int count) {
+    if (count <= 0) {
+        return 0.0f;
+    }
+    return 8.0f + static_cast<float>(count) * 24.0f;
+}
+bool FileContainsEnabledAlarm(const std::wstring& path) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file, &size) || size.QuadPart <= 0 || size.QuadPart > 512 * 1024) {
+        CloseHandle(file);
+        return false;
+    }
+    std::string bytes(static_cast<size_t>(size.QuadPart), '\0');
+    DWORD read = 0;
+    const BOOL ok = ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr);
+    CloseHandle(file);
+    if (!ok || read == 0) {
+        return false;
+    }
+    bytes.resize(read);
+    const bool enabled = bytes.find("\"isEnabled\":true") != std::string::npos ||
+                         bytes.find("\"isEnabled\": true") != std::string::npos ||
+                         bytes.find("\"enabled\":true") != std::string::npos ||
+                         bytes.find("\"Enabled\":true") != std::string::npos;
+    const bool looksLikeAlarm = bytes.find("alarm") != std::string::npos ||
+                                bytes.find("Alarm") != std::string::npos ||
+                                bytes.find("hour") != std::string::npos;
+    return enabled && looksLikeAlarm;
+}
+bool ScanAlarmFolder(const std::wstring& folder, int depth) {
+    if (depth > 3) {
+        return false;
+    }
+    WIN32_FIND_DATAW fd{};
+    HANDLE find = FindFirstFileW((folder + L"\\*").c_str(), &fd);
+    if (find == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    bool armed = false;
+    do {
+        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) {
+            continue;
+        }
+        const std::wstring path = folder + L"\\" + fd.cFileName;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (ScanAlarmFolder(path, depth + 1)) {
+                armed = true;
+                break;
+            }
+            continue;
+        }
+        const wchar_t* ext = wcsrchr(fd.cFileName, L'.');
+        if (ext && (_wcsicmp(ext, L".json") == 0 || _wcsicmp(ext, L".xml") == 0) &&
+            FileContainsEnabledAlarm(path)) {
+            armed = true;
+            break;
+        }
+    } while (FindNextFileW(find, &fd));
+    FindClose(find);
+    return armed;
+}
+bool WindowsAlarmArmed() {
+    static double lastCheck = -100.0;
+    static bool lastValue = false;
+    const double now = NowSeconds();
+    if (now - lastCheck < 5.0) {
+        return lastValue;
+    }
+    lastCheck = now;
+    lastValue = false;
+    wchar_t localApp[MAX_PATH] = {};
+    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, localApp))) {
+        return false;
+    }
+    WIN32_FIND_DATAW pkg{};
+    HANDLE findPkg =
+        FindFirstFileW((std::wstring(localApp) + L"\\Packages\\Microsoft.WindowsAlarms_*").c_str(), &pkg);
+    if (findPkg == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    do {
+        if ((pkg.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+            continue;
+        }
+        const std::wstring localState =
+            std::wstring(localApp) + L"\\Packages\\" + pkg.cFileName + L"\\LocalState";
+        if (ScanAlarmFolder(localState, 0)) {
+            lastValue = true;
+            break;
+        }
+    } while (FindNextFileW(findPkg, &pkg));
+    FindClose(findPkg);
+    return lastValue;
 }
 void UpdateProgressSnapshot() {
     if (!GetSettingsCopy().progress) {
@@ -10100,13 +10395,43 @@ void UpdatePrivacyIndicators() {
     std::wstring micApp;
     std::wstring camApp;
     const Settings privacySettings = GetSettingsCopy();
-    const bool mic = (privacySettings.privacyDots && privacySettings.privacyDotsMic) ? IsMicrophoneActive(&micApp) : false;
+    bool mic = (privacySettings.privacyDots && privacySettings.privacyDotsMic) ? IsMicrophoneActive(&micApp) : false;
+    static double s_micHoldUntil = 0.0;
+    const double privacyNow = NowSeconds();
+    if (mic) {
+        s_micHoldUntil = privacyNow + 1.5;
+    } else if (privacySettings.privacyDots && privacySettings.privacyDotsMic &&
+               privacyNow < s_micHoldUntil) {
+        mic = true;
+        if (micApp.empty()) {
+            std::lock_guard lock(g_stateMutex);
+            micApp = g_state.system.micApp;
+        }
+    } else {
+        s_micHoldUntil = 0.0;
+    }
     const bool cam = (privacySettings.privacyDots && privacySettings.privacyDotsCam) ? IsCameraActive(&camApp) : false;
+    std::wstring gpsApp;
+    const bool gps = privacySettings.gpsIndicator ? IsLocationActive(&gpsApp) : false;
+    const bool alarmArmed = privacySettings.alarmIndicator ? WindowsAlarmArmed() : false;
+    const bool capsOn = LockKeyOn(VK_CAPITAL);
+    const bool numOn = LockKeyOn(VK_NUMLOCK);
     std::lock_guard lock(g_stateMutex);
+    const bool changed = g_state.system.micActive != mic || g_state.system.cameraActive != cam ||
+                         g_state.system.gpsActive != gps || g_state.system.alarmArmed != alarmArmed ||
+                         g_state.capsLock.capsOn != capsOn || g_state.capsLock.numOn != numOn;
     g_state.system.micActive = mic;
     g_state.system.cameraActive = cam;
+    g_state.system.gpsActive = gps;
     g_state.system.micApp = micApp;
     g_state.system.cameraApp = camApp;
+    g_state.system.gpsApp = gpsApp;
+    g_state.system.alarmArmed = alarmArmed;
+    g_state.capsLock.capsOn = capsOn;
+    g_state.capsLock.numOn = numOn;
+    if (changed) {
+        g_layoutDirty = true;
+    }
 }
 std::wstring ReadClipboardText(HWND hwnd) {
     std::wstring text;
@@ -10827,10 +11152,14 @@ void OpenPrivacySettingsForActiveDevice() {
         cam = g_state.system.cameraActive;
         mic = g_state.system.micActive;
     }
-    const wchar_t* uri = cam ? L"ms-settings:privacy-webcam" : L"ms-settings:privacy-microphone";
-    if (!cam && !mic) {
-        uri = L"ms-settings:privacy";
+    bool gps = false;
+    {
+        std::lock_guard lock(g_stateMutex);
+        gps = g_state.system.gpsActive;
     }
+    const wchar_t* uri = cam ? L"ms-settings:privacy-webcam"
+                             : (mic ? L"ms-settings:privacy-microphone"
+                                    : (gps ? L"ms-settings:privacy-location" : L"ms-settings:privacy"));
     ShellExecuteW(nullptr, L"open", uri, nullptr, nullptr, SW_SHOWNORMAL);
 }
 enum class LookupRowKind { Typed,
@@ -13781,9 +14110,13 @@ public:
         }
         return false;
     }
+    bool HideSnowflakeBusy() const {
+        return flakeBusy_;
+    }
     bool Render(const SharedState& state, const Settings& settings, const Activity& primary,
                 const std::optional<Activity>& leftPill, const std::optional<Activity>& rightPill,
-                float width, float height, float nudge, bool hover, bool pinned, double now) {
+                float width, float height, float nudge, bool hover, bool pinned, double now,
+                bool hideRemnant = false) {
         EnsureTextFormats(settings.sizeScale, settings.fontFamily, settings.textScale);
         width = std::max(width, 0.0f);
         height = std::max(height, 0.0f);
@@ -13810,6 +14143,15 @@ public:
         zone.gap = 20.0f * settings.sizeScale;
         zone.pad = kRenderPadX;
         zone.minSide = 72.0f * settings.sizeScale;
+        if (rightPill && rightPill->kind == IslandKind::Status) {
+            // Status icons are a compact right-lane pill. Keep the 72px floor for
+            // a left notice; only allow 28px on the left when status is mirrored
+            // there because no left toast is present.
+            zone.minRight = 28.0f * settings.sizeScale;
+            if (!leftPill) {
+                zone.minLeft = 28.0f * settings.sizeScale;
+            }
+        }
         zone.hangFromTop = flushTop;
         zone.paginationReserve =
             (height > 80.0f * settings.sizeScale) ? 14.0f * settings.sizeScale : 0.0f;
@@ -13860,6 +14202,20 @@ public:
             contentTop = top;
             contentRight = stage.pillLeft;
             contentBottom = top;
+        }
+        hideRemnant_ = hideRemnant && placed.center.present;
+        hideSnowflake_ = hideRemnant_ && settings.autoHideStyle == AutoHideStyle::Snowflake &&
+                         height <= HideRemnantLayout::kStripHeight * settings.sizeScale + 12.0f;
+        if (hideSnowflake_) {
+            const float hang = HideRemnantLayout::kHang * settings.sizeScale;
+            const float sway = HideRemnantLayout::kSwayPad * settings.sizeScale;
+            contentLeft -= sway;
+            contentRight += sway;
+            if (IsBottomPosition(settings.position)) {
+                contentTop -= hang;
+            } else {
+                contentBottom += hang;
+            }
         }
         RECT bounds;
         bounds.left = std::max(0, static_cast<int>(std::floor(contentLeft - kRenderPadX - 4.0f)));
@@ -13948,7 +14304,8 @@ public:
         islandHiding_ = width < 1.0f && height < 1.0f && !anySide;
         // Hover-scale grows pills toward each other and eats the gap — disable for pairs.
         const float hoverScale =
-            (!anySide && settings.expandOnHover && ((hover && !gameMetricsPresent) || pinned))
+            (!hideRemnant_ && !anySide && settings.expandOnHover &&
+             ((hover && !gameMetricsPresent) || pinned))
                 ? 1.025f
                 : 1.0f;
         const float scale = hoverScale;
@@ -13971,6 +14328,17 @@ public:
                      D2D1::RectF(placed.messenger.left, placed.messenger.top,
                                  placed.messenger.right(), placed.messenger.bottom()),
                      scale, now);
+        }
+        if (hideSnowflake_ && placed.center.present) {
+            DrawHideSnowflake(settings,
+                              D2D1::RectF(placed.center.left, placed.center.top, placed.center.right(),
+                                          placed.center.bottom()),
+                              now);
+        } else if (!hideRemnant_) {
+            flakeBusy_ = false;
+            flakeHaveCursor_ = false;
+            flakeAngle_ = 0.0f;
+            flakeVel_ = 0.0f;
         }
         target_->PopAxisAlignedClip();
         hr = target_->EndDraw();
@@ -14167,16 +14535,11 @@ public:
             metrics.weatherWidth =
                 MeasureTextWidthCached(WidestDigitForm(label), fmt, idleWeatherWidthCache_);
         }
-        metrics.hasPrivacy =
-            (state.system.micActive && settings.privacyDots && settings.privacyDotsMic) ||
-            (state.system.cameraActive && settings.privacyDots && settings.privacyDotsCam);
+        metrics.hasPrivacy = false;
         float total = IdleStripLayout::kPadX * 2.0f + metrics.clockWidth;
         if (metrics.hasWeather) {
             total += IdleStripLayout::kSlotGap * 2.0f + IdleStripLayout::kDividerWidth +
                      metrics.weatherWidth;
-        }
-        if (metrics.hasPrivacy) {
-            total += IdleStripLayout::kPrivacyReserve;
         }
         total = std::ceil(total / IdleStripLayout::kWidthQuantum) * IdleStripLayout::kWidthQuantum;
         metrics.totalWidth = Clamp(total, IdleStripLayout::kMinWidth, IdleStripLayout::kMaxWidth);
@@ -14639,7 +15002,7 @@ private:
                      DWRITE_FONT_STRETCH_NORMAL, 16.0f * ts, dateDashboardFormat_);
         createFormat(mainFamily, defaultDisplay,
                      DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL,
-                     DWRITE_FONT_STRETCH_NORMAL, 16.0f * ts, capsLockGlyphFormat_);
+                     DWRITE_FONT_STRETCH_NORMAL, 22.0f * ts, capsLockGlyphFormat_);
         usingFluentIcons_ = false;
         ComPtr<IDWriteFontCollection> sysFonts;
         if (dwriteFactory_ && SUCCEEDED(dwriteFactory_->GetSystemFontCollection(&sysFonts, FALSE)) && sysFonts) {
@@ -15169,6 +15532,9 @@ private:
         }
         DrawSoftShadow(rect, radius);
         DrawPillSurface(rect, radius, activity.kind, settings);
+        if (hideRemnant_ && (rect.bottom - rect.top) <= HideRemnantLayout::kStripHeight * settings.sizeScale + 12.0f) {
+            return;
+        }
         if (settings.timerContourProgress && settings.timerEnabled && state.timer.active) {
             DrawTimerContourProgress(rect, radius, state, settings, now);
         }
@@ -15212,6 +15578,9 @@ private:
         case IslandKind::CapsLock:
             DrawCapsLock(state, unscaledRect);
             break;
+        case IslandKind::Status:
+            DrawStatus(state, settings, unscaledRect);
+            break;
         case IslandKind::Device:
             DrawDevice(state, unscaledRect);
             break;
@@ -15239,10 +15608,97 @@ private:
             break;
         }
         if (activity.kind == IslandKind::Idle || activity.kind == IslandKind::Media) {
-            DrawPrivacyDots(state, settings, unscaledRect, now);
+            g_privacyHitValid.store(false, std::memory_order_relaxed);
         }
         activeNotice_ = previousNotice;
         target_->SetTransform(oldTransform);
+    }
+    void StepHideSnowflake(const Settings& settings, D2D1_POINT_2F flake, float radius, double now) {
+        POINT cursor = {};
+        GetCursorPos(&cursor);
+        if (hwnd_) {
+            ScreenToClient(hwnd_, &cursor);
+        }
+        const float cursorX =
+            static_cast<float>(cursor.x) + g_clientContentOriginX.load(std::memory_order_relaxed);
+        const float cursorY =
+            static_cast<float>(cursor.y) + g_clientContentOriginY.load(std::memory_order_relaxed);
+        float dt = 0.016f;
+        if (flakeLastNow_ > 0.0) {
+            dt = Clamp(static_cast<float>(now - flakeLastNow_), 0.001f, 0.050f);
+        }
+        flakeLastNow_ = now;
+        const float dx = flakeHaveCursor_ ? static_cast<float>(cursor.x - flakeLastCursor_.x) : 0.0f;
+        const float dy = flakeHaveCursor_ ? static_cast<float>(cursor.y - flakeLastCursor_.y) : 0.0f;
+        flakeLastCursor_ = cursor;
+        flakeHaveCursor_ = true;
+        const float hitX = flakeHitR_ > 0.0f ? flakeHitX_ : flake.x;
+        const float hitY = flakeHitR_ > 0.0f ? flakeHitY_ : flake.y;
+        const float distX = cursorX - hitX;
+        const float distY = cursorY - hitY;
+        const float reach = radius + 18.0f * settings.sizeScale;
+        const bool overFlake = (distX * distX + distY * distY) <= reach * reach;
+        if (overFlake) {
+            flakeVel_ += dx * 0.085f;
+            flakeVel_ += dy * 0.012f;
+        }
+        const float gravity = 18.0f;
+        flakeVel_ += -std::sin(flakeAngle_) * gravity * dt;
+        flakeVel_ *= std::pow(0.18f, dt);
+        flakeAngle_ += flakeVel_ * dt;
+        flakeAngle_ = Clamp(flakeAngle_, -0.85f, 0.85f);
+        flakeBusy_ = overFlake || std::fabs(flakeVel_) > 0.04f || std::fabs(flakeAngle_) > 0.02f;
+        flakeHitX_ = flake.x;
+        flakeHitY_ = flake.y;
+        flakeHitR_ = radius;
+    }
+    void DrawHideSnowflake(const Settings& settings, D2D1_RECT_F strip, double now) {
+        const float scale = settings.sizeScale;
+        const float cx = (strip.left + strip.right) * 0.5f;
+        const bool hangUp = IsBottomPosition(settings.position);
+        const float attachY = hangUp ? strip.top : strip.bottom;
+        const float thread = HideRemnantLayout::kThread * scale;
+        const float radius = HideRemnantLayout::kFlakeRadius * scale;
+        const float restY = hangUp ? (attachY - thread - radius) : (attachY + thread + radius);
+        D2D1_POINT_2F rest = D2D1::Point2F(cx, restY);
+        StepHideSnowflake(settings, rest, radius, now);
+        const float dir = hangUp ? -1.0f : 1.0f;
+        const float flakeX = cx + std::sin(flakeAngle_) * (thread + radius);
+        const float flakeY = attachY + dir * std::cos(flakeAngle_) * (thread + radius);
+        D2D1_POINT_2F flake = D2D1::Point2F(flakeX, flakeY);
+        flakeHitX_ = flake.x;
+        flakeHitY_ = flake.y;
+        D2D1_COLOR_F threadColor = settings.textSecondaryColor;
+        threadColor.a = 0.72f * settingsOpacity_;
+        D2D1_COLOR_F flakeColor = D2D1::ColorF(0.86f, 0.94f, 1.0f, 0.96f * settingsOpacity_);
+        D2D1_COLOR_F glowColor = D2D1::ColorF(0.62f, 0.84f, 1.0f, 0.28f * settingsOpacity_);
+        if (ID2D1SolidColorBrush* threadBrush = AcquireBrush(threadColor)) {
+            target_->DrawLine(D2D1::Point2F(cx, attachY), flake, threadBrush, 1.15f * scale);
+        }
+        if (ID2D1SolidColorBrush* glowBrush = AcquireBrush(glowColor)) {
+            target_->FillEllipse(D2D1::Ellipse(flake, radius + 3.2f * scale, radius + 3.2f * scale), glowBrush);
+        }
+        ID2D1SolidColorBrush* flakeBrush = AcquireBrush(flakeColor);
+        if (!flakeBrush) {
+            return;
+        }
+        const float stroke = 1.35f * scale;
+        for (int arm = 0; arm < 6; ++arm) {
+            const float a = flakeAngle_ + static_cast<float>(arm) * 1.04719755f;
+            const float ex = flake.x + std::cos(a) * radius;
+            const float ey = flake.y + std::sin(a) * radius;
+            target_->DrawLine(flake, D2D1::Point2F(ex, ey), flakeBrush, stroke);
+            const float bx = flake.x + std::cos(a) * radius * 0.58f;
+            const float by = flake.y + std::sin(a) * radius * 0.58f;
+            const float branch = radius * 0.38f;
+            target_->DrawLine(D2D1::Point2F(bx, by),
+                              D2D1::Point2F(bx + std::cos(a + 0.72f) * branch, by + std::sin(a + 0.72f) * branch),
+                              flakeBrush, stroke * 0.85f);
+            target_->DrawLine(D2D1::Point2F(bx, by),
+                              D2D1::Point2F(bx + std::cos(a - 0.72f) * branch, by + std::sin(a - 0.72f) * branch),
+                              flakeBrush, stroke * 0.85f);
+        }
+        target_->FillEllipse(D2D1::Ellipse(flake, 1.7f * scale, 1.7f * scale), flakeBrush);
     }
     void DrawSoftShadow(D2D1_RECT_F rect, float radius) {
         if (!frameSettings_.dropShadow || frameSettings_.backdropMaterial != BackdropMaterial::None) {
@@ -17271,10 +17727,7 @@ private:
             const IdleStripMetrics idleMetrics = MeasureIdleStrip(state, settings, now);
             IDWriteTextFormat* idleFmt =
                 idleTextFormat_ ? idleTextFormat_.Get() : smallTextFormat_.Get();
-            const float privacyReserve =
-                idleMetrics.hasPrivacy ? IdleStripLayout::kPrivacyReserve * scale : 0.0f;
-            const float innerLeft =
-                rect.left + IdleStripLayout::kPadX * scale + privacyReserve;
+            const float innerLeft = rect.left + IdleStripLayout::kPadX * scale;
             const float innerRight = rect.right - IdleStripLayout::kPadX * scale;
             float blockWidth = idleMetrics.clockWidth;
             if (idleMetrics.hasWeather) {
@@ -18075,11 +18528,7 @@ private:
                                                                     : (idleTextFormat_ ? idleTextFormat_.Get() : smallTextFormat_.Get());
             IDWriteTextFormat* pillDateFmt = mediaPillDateFormat_ ? mediaPillDateFormat_.Get()
                                                                   : (smallTextFormat_ ? smallTextFormat_.Get() : pillClockFmt);
-            float shiftX = 0.0f;
-            if (state.system.micActive || state.system.cameraActive) {
-                shiftX = 22.0f;
-            }
-            const float mediaRight = rect.right - 14.0f - shiftX;
+            const float mediaRight = rect.right - 14.0f;
             PublishMediaCenterHitRect(D2D1::RectF(artRect.right + 8.0f, rect.top + 2.0f,
                                                   mediaRight - 8.0f, rect.bottom - 2.0f));
             if (CollapsedMediaTitleVisible(state, settings)) {
@@ -18862,29 +19311,52 @@ private:
             float x = area.left + (availW - c.width) * 0.5f;
             const float overflow = c.width - availW;
             float titleCycle = 0.0f;
+            float karaokeProg = -1.0f;
+            if (!c.isTitle && showIdx >= 0) {
+                const int64_t startMs = lines[showIdx].timeMs;
+                int64_t endMs = startMs + 4000;
+                if (showIdx + 1 < static_cast<int>(lines.size())) {
+                    endMs = lines[showIdx + 1].timeMs;
+                } else if (state.media.endTicks > 0) {
+                    endMs = state.media.endTicks / 10000;
+                }
+                const int64_t span = endMs - startMs;
+                karaokeProg = span > 0
+                                  ? Clamp(static_cast<float>(posMs - startMs) / static_cast<float>(span), 0.0f, 1.0f)
+                                  : 1.0f;
+            }
             if (overflow > 0.0f) {
                 if (c.isTitle) {
                     titleCycle = c.width + 38.0f;
                     x = area.left - std::fmod(static_cast<float>(now) * 30.0f, titleCycle);
-                } else if (showIdx >= 0) {
-                    const int64_t startMs = lines[showIdx].timeMs;
-                    int64_t endMs = startMs + 4000;
-                    if (showIdx + 1 < static_cast<int>(lines.size())) {
-                        endMs = lines[showIdx + 1].timeMs;
-                    } else if (state.media.endTicks > 0) {
-                        endMs = state.media.endTicks / 10000;
-                    }
-                    const int64_t span = endMs - startMs;
-                    const float prog = span > 0
-                                           ? Clamp(static_cast<float>(posMs - startMs) / static_cast<float>(span), 0.0f, 1.0f)
-                                           : 1.0f;
-                    x = area.left - overflow * SmoothStep01((prog - 0.12f) / 0.70f);
+                } else if (karaokeProg >= 0.0f) {
+                    x = area.left - overflow * SmoothStep01((karaokeProg - 0.12f) / 0.70f);
                 }
             }
             const float y = cy - c.height * 0.5f + (1.0f - e) * kSlidePx;
-            textBrush_->SetOpacity(alpha * e * (c.isTitle ? 0.90f : 0.97f));
-            target_->DrawTextLayout(D2D1::Point2F(x, y), c.layout.Get(), textBrush_.Get(),
-                                    D2D1_DRAW_TEXT_OPTIONS_NONE);
+            const D2D1_POINT_2F origin = D2D1::Point2F(x, y);
+            if (frameSettings_.karaokeLyrics && karaokeProg >= 0.0f && mutedBrush_) {
+                mutedBrush_->SetOpacity(alpha * e * 0.55f);
+                target_->DrawTextLayout(origin, c.layout.Get(), mutedBrush_.Get(),
+                                        D2D1_DRAW_TEXT_OPTIONS_NONE);
+                const D2D1_COLOR_F tc = textBrush_->GetColor();
+                const D2D1_GRADIENT_STOP wipeStops[2] = {
+                    {0.0f, D2D1::ColorF(tc.r, tc.g, tc.b, 1.0f)},
+                    {1.0f, D2D1::ColorF(tc.r, tc.g, tc.b, 0.0f)},
+                };
+                const float wipeX = x - 8.0f + (c.width + 16.0f) * karaokeProg;
+                if (ID2D1LinearGradientBrush* wipe = UseLinearGradient(
+                        immKaraokeGrad_, wipeStops, 2,
+                        D2D1::Point2F(wipeX - 8.0f, y), D2D1::Point2F(wipeX + 8.0f, y))) {
+                    wipe->SetOpacity(alpha * e * 0.97f);
+                    target_->DrawTextLayout(origin, c.layout.Get(), wipe,
+                                            D2D1_DRAW_TEXT_OPTIONS_NONE);
+                }
+            } else {
+                textBrush_->SetOpacity(alpha * e * (c.isTitle ? 0.90f : 0.97f));
+                target_->DrawTextLayout(origin, c.layout.Get(), textBrush_.Get(),
+                                        D2D1_DRAW_TEXT_OPTIONS_NONE);
+            }
             if (titleCycle > 0.0f) {
                 target_->DrawTextLayout(D2D1::Point2F(x + titleCycle, y), c.layout.Get(),
                                         textBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
@@ -20890,6 +21362,98 @@ private:
         textBrush_->SetOpacity(0.90f);
         mutedBrush_->SetOpacity(0.58f);
     }
+    void DrawStatus(const SharedState& state, const Settings& settings, D2D1_RECT_F rect) {
+        if (rect.bottom - rect.top < 16.0f || rect.right - rect.left < 20.0f) {
+            return;
+        }
+        const float slot = 24.0f;
+        int visible = 0;
+        if (settings.capsLock && state.capsLock.capsOn) {
+            ++visible;
+        }
+        if (settings.numLock && state.capsLock.numOn) {
+            ++visible;
+        }
+        if (settings.privacyDots && settings.privacyDotsMic && state.system.micActive) {
+            ++visible;
+        }
+        if (settings.privacyDots && settings.privacyDotsCam && state.system.cameraActive) {
+            ++visible;
+        }
+        if (settings.gpsIndicator && state.system.gpsActive) {
+            ++visible;
+        }
+        if (settings.alarmIndicator &&
+            (state.timer.active || state.timer.running || state.timer.justFinished || state.system.alarmArmed)) {
+            ++visible;
+        }
+        const float content = static_cast<float>(std::max(visible, 1)) * slot;
+        float x = rect.left + std::max(2.0f, ((rect.right - rect.left) - content) * 0.5f);
+        IDWriteTextFormat* letterFormat = capsLockGlyphFormat_ ? capsLockGlyphFormat_.Get()
+                                                               : (boldTextFormat_ ? boldTextFormat_.Get()
+                                                                                  : textFormat_.Get());
+        IDWriteTextFormat* glyphFormat = iconFormat_ ? iconFormat_.Get() : letterFormat;
+        auto drawLetter = [&](const wchar_t* letter) {
+            if (!letterFormat || !textBrush_) {
+                x += slot;
+                return;
+            }
+            const D2D1_RECT_F box = D2D1::RectF(x, rect.top, x + slot, rect.bottom);
+            textBrush_->SetOpacity(0.98f);
+            letterFormat->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            letterFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            target_->DrawTextW(letter, 1, letterFormat, box, textBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            x += slot;
+        };
+        auto drawIcon = [&](const wchar_t* glyph, const D2D1_COLOR_F& color) {
+            if (!glyphFormat || !textBrush_) {
+                x += slot;
+                return;
+            }
+            const D2D1_RECT_F box = D2D1::RectF(x, rect.top, x + slot, rect.bottom);
+            D2D1_COLOR_F tint = color;
+            tint.a = settingsOpacity_;
+            textBrush_->SetColor(tint);
+            textBrush_->SetOpacity(0.98f);
+            glyphFormat->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            glyphFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            target_->DrawTextW(glyph, 1, glyphFormat, box, textBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            x += slot;
+        };
+        if (settings.capsLock && state.capsLock.capsOn) {
+            drawLetter(L"A");
+        }
+        if (settings.numLock && state.capsLock.numOn) {
+            drawLetter(L"1");
+        }
+        const D2D1_COLOR_F privacy = D2D1::ColorF(1.0f, 0.27f, 0.23f, 1.0f);
+        const D2D1_COLOR_F idle = settings.textPrimaryColor;
+        if (settings.privacyDots && settings.privacyDotsMic && state.system.micActive) {
+            drawIcon(L"\uE720", privacy);
+        }
+        if (settings.privacyDots && settings.privacyDotsCam && state.system.cameraActive) {
+            drawIcon(L"\uE722", privacy);
+        }
+        if (settings.gpsIndicator && state.system.gpsActive) {
+            drawIcon(L"\uE707", idle);
+        }
+        if (settings.alarmIndicator &&
+            (state.timer.active || state.timer.running || state.timer.justFinished || state.system.alarmArmed)) {
+            drawIcon(L"\uE823", idle);
+        }
+        if (textBrush_) {
+            textBrush_->SetColor(settings.textPrimaryColor);
+            textBrush_->SetOpacity(0.90f);
+        }
+        if (glyphFormat) {
+            glyphFormat->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            glyphFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        }
+        if (letterFormat) {
+            letterFormat->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            letterFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        }
+    }
     void DrawCapsLock(const SharedState& state, D2D1_RECT_F rect) {
         if (rect.bottom - rect.top < 18.0f || rect.right - rect.left < 80.0f)
             return;
@@ -22121,6 +22685,17 @@ private:
     bool upkeepPending_ = false;
     double lastUpkeepAt_ = -1e9;
     bool islandHiding_ = false;
+    bool hideRemnant_ = false;
+    bool hideSnowflake_ = false;
+    bool flakeBusy_ = false;
+    bool flakeHaveCursor_ = false;
+    float flakeAngle_ = 0.0f;
+    float flakeVel_ = 0.0f;
+    float flakeHitX_ = 0.0f;
+    float flakeHitY_ = 0.0f;
+    float flakeHitR_ = 0.0f;
+    POINT flakeLastCursor_{};
+    double flakeLastNow_ = -1.0;
     float artMorphLin_ = 0.0f;
     double artMorphLast_ = -1.0;
     float artBadgeAlpha_ = 1.0f;
@@ -22208,6 +22783,10 @@ Activity ActivityForKind(IslandKind kind, const Settings& settings) {
         activity.width = 220.0f;
         activity.height = 44.0f;
         break;
+    case IslandKind::Status:
+        activity.width = 32.0f;
+        activity.height = 36.0f;
+        break;
     case IslandKind::Device:
         activity.width = 240.0f;
         activity.height = 50.0f;
@@ -22245,9 +22824,10 @@ struct IslandSlots {
     IslandKind left = IslandKind::Idle;
     bool leftSystemNotice = false;
     bool hasRight = false;
+    IslandKind right = IslandKind::Idle;
 };
-// Center is Media, Idle, or Quick Lookup. The newest technical event owns the left
-// pill; the newest messenger toast owns the right pill. The two sides coexist.
+// Center is Media, Idle, or Quick Lookup. Notifications and technical toasts sit
+// on the left. Persistent status marks (locks, mic, camera, GPS, alarm) sit on the right.
 IslandSlots ChooseIslandSlots(const SharedState& state, const Settings& settings, double now) {
     IslandSlots slots;
     if (settings.quickLookup && state.lookup.active && now < state.lookup.expiresAt) {
@@ -22284,16 +22864,18 @@ IslandSlots ChooseIslandSlots(const SharedState& state, const Settings& settings
              IslandKind::Bluetooth, state.bluetoothDevice.raisedAt, false);
     consider(state.device.active && now < state.device.expiresAt, IslandKind::Device,
              state.device.raisedAt, false);
-    consider(settings.capsLock && state.capsLock.active && now < state.capsLock.expiresAt,
-             IslandKind::CapsLock, state.capsLock.raisedAt, false);
     consider(settings.clipboard && state.clipboard.active && now < state.clipboard.expiresAt,
              IslandKind::Clipboard, state.clipboard.raisedAt, false);
     if (settings.notifications && state.systemNotification.active &&
         now < state.systemNotification.expiresAt) {
         consider(true, IslandKind::Notification, state.systemNotification.raisedAt, true);
     }
-    slots.hasRight = settings.notifications && state.notification.messenger &&
-                     state.notification.active && now < state.notification.expiresAt;
+    if (settings.notifications && state.notification.messenger && state.notification.active &&
+        now < state.notification.expiresAt) {
+        consider(true, IslandKind::Notification, state.notification.raisedAt, false);
+    }
+    slots.hasRight = CountStatusIndicators(state, settings) > 0;
+    slots.right = slots.hasRight ? IslandKind::Status : IslandKind::Idle;
     return slots;
 }
 constexpr UINT WM_APP_CAPSLOCK = WM_APP + 0x444;
@@ -22301,7 +22883,7 @@ HHOOK g_keyboardHook = nullptr;
 HANDLE g_keyboardThread = nullptr;
 DWORD g_keyboardThreadId = 0;
 static bool CapsLockHookWanted() {
-    return g_capsLockEnabled.load(std::memory_order_relaxed);
+    return true;
 }
 void NotifyKeyboardThreadSettingChanged() {
     if (g_keyboardThreadId != 0) {
@@ -22309,13 +22891,13 @@ void NotifyKeyboardThreadSettingChanged() {
     }
 }
 DWORD WINAPI KeyboardThreadProc(void*) {
-    // Caps/Num are polled with GetAsyncKeyState. WH_KEYBOARD_LL is not installed:
-    // the same thread already sees the toggle bits, and an LL hook trips AV heuristics.
+    // Caps/Num toggle bits come from GetKeyState. WH_KEYBOARD_LL is not installed:
+    // an LL hook trips AV heuristics, and GetAsyncKeyState low bit is not the toggle.
     while (!g_hwnd && WaitForSingleObject(g_stopEvent, 10) == WAIT_TIMEOUT) {
     }
     bool quit = false;
-    bool prevCapsOn = (GetAsyncKeyState(VK_CAPITAL) & 0x0001) != 0;
-    bool prevNumOn = (GetAsyncKeyState(VK_NUMLOCK) & 0x0001) != 0;
+    bool prevCapsOn = LockKeyOn(VK_CAPITAL);
+    bool prevNumOn = LockKeyOn(VK_NUMLOCK);
     bool lockStateSeeded = false;
     while (!quit && WaitForSingleObject(g_stopEvent, 0) == WAIT_TIMEOUT) {
         const bool wanted = CapsLockHookWanted();
@@ -22323,12 +22905,16 @@ DWORD WINAPI KeyboardThreadProc(void*) {
             lockStateSeeded = false;
         }
         if (wanted) {
-            const bool capsOn = (GetAsyncKeyState(VK_CAPITAL) & 0x0001) != 0;
-            const bool numOn = (GetAsyncKeyState(VK_NUMLOCK) & 0x0001) != 0;
+            const bool capsOn = LockKeyOn(VK_CAPITAL);
+            const bool numOn = LockKeyOn(VK_NUMLOCK);
             if (!lockStateSeeded) {
                 prevCapsOn = capsOn;
                 prevNumOn = numOn;
                 lockStateSeeded = true;
+                if (HWND hwnd = g_hwnd) {
+                    const LPARAM state = (capsOn ? 1 : 0) | (numOn ? 2 : 0);
+                    PostMessageW(hwnd, WM_APP_CAPSLOCK, VK_CAPITAL, state);
+                }
             } else if (HWND hwnd = g_hwnd) {
                 if (capsOn != prevCapsOn) {
                     prevCapsOn = capsOn;
@@ -23167,27 +23753,18 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     case WM_APP_MOUSE_WAKE:
         return 0;
     case WM_APP_CAPSLOCK: {
-        if (!settings.capsLock)
-            return 0;
-        // Do not clear an explicit user hide (--minimized / tray / hotkey).
-        if (g_manuallyHidden.load(std::memory_order_relaxed)) {
-            return 0;
-        }
-        const bool isNum = (wParam == VK_NUMLOCK);
         const bool capsOn = (lParam & 1) != 0;
         const bool numOn = (lParam & 2) != 0;
         {
             std::lock_guard lock(g_stateMutex);
-            g_state.capsLock.active = true;
             g_state.capsLock.capsOn = capsOn;
             g_state.capsLock.numOn = numOn;
-            g_state.capsLock.isNumEvent = isNum;
+            g_state.capsLock.active = capsOn || numOn;
+            g_state.capsLock.isNumEvent = (wParam == VK_NUMLOCK);
             g_state.capsLock.raisedAt = NowSeconds();
-            g_state.capsLock.expiresAt = g_state.capsLock.raisedAt + 3.0;
+            g_state.capsLock.expiresAt = 0.0;
         }
-        g_autoHiddenParked = false;
         g_layoutDirty = true;
-        TriggerNudge();
         PostMessageW(hwnd, WM_APP_NEW_EVENT, 0, 0);
         return 0;
     }
@@ -23768,25 +24345,29 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return 0;
         }
         if (onRight && slots.hasRight) {
-            NotificationSnapshot snap;
+            bool privacy = false;
             {
                 std::lock_guard lock(g_stateMutex);
-                snap = g_state.notification;
-                g_state.notification.active = false;
-                g_state.notification.expiresAt = 0.0;
+                privacy = g_state.system.micActive || g_state.system.cameraActive || g_state.system.gpsActive;
             }
-            OpenNotificationSource(std::move(snap));
-            g_layoutDirty = true;
-            TriggerNudge();
+            if (privacy) {
+                OpenPrivacySettingsForActiveDevice();
+            }
             return 0;
         }
         if (onLeft && slots.hasLeft && slots.left == IslandKind::Notification) {
             NotificationSnapshot snap;
             {
                 std::lock_guard lock(g_stateMutex);
-                snap = g_state.systemNotification;
-                g_state.systemNotification.active = false;
-                g_state.systemNotification.expiresAt = 0.0;
+                if (slots.leftSystemNotice) {
+                    snap = g_state.systemNotification;
+                    g_state.systemNotification.active = false;
+                    g_state.systemNotification.expiresAt = 0.0;
+                } else {
+                    snap = g_state.notification;
+                    g_state.notification.active = false;
+                    g_state.notification.expiresAt = 0.0;
+                }
             }
             OpenNotificationSource(std::move(snap));
             g_layoutDirty = true;
@@ -24374,8 +24955,8 @@ DWORD WINAPI RenderThreadProc(void*) {
     SpringValue heightSpring;
     SpringValue nudgeSpring;
     SpringValue volumeBarSpring;
-    widthSpring.Reset((frame.autoHideIdleSeconds == -1 ? 0.0f : 120.0f) * frame.sizeScale);
-    heightSpring.Reset((frame.autoHideIdleSeconds == -1 ? 0.0f : IdleStripLayout::kHeight) * frame.sizeScale);
+    widthSpring.Reset((frame.autoHideIdleSeconds == -1 ? HideRemnantLayout::kStripWidth : 120.0f) * frame.sizeScale);
+    heightSpring.Reset((frame.autoHideIdleSeconds == -1 ? HideRemnantLayout::kStripHeight : IdleStripLayout::kHeight) * frame.sizeScale);
     nudgeSpring.Reset(0.0f);
     IslandKind previousPrimary = IslandKind::Idle;
     auto previousFrame = std::chrono::steady_clock::now();
@@ -24388,6 +24969,7 @@ DWORD WINAPI RenderThreadProc(void*) {
     bool wasManuallyHidden = false;
     bool wasAutoHiddenParked = false;
     bool parkedForFullscreen = false;
+    bool hideRemnantLatched = false;
     IdleVisibility idle{NowSeconds()};
     bool dockHover = false;
     ExpansionHover expansionHover;
@@ -24537,7 +25119,6 @@ DWORD WINAPI RenderThreadProc(void*) {
                 snapshot.clipboard.active = false;
             }
             bool overLeftNotice = false;
-            bool overRightNotice = false;
             if (g_hwnd && (g_state.notification.active || g_state.systemNotification.active)) {
                 POINT pt = {};
                 GetCursorPos(&pt);
@@ -24550,7 +25131,6 @@ DWORD WINAPI RenderThreadProc(void*) {
                                y >= r.top - pad && y <= r.bottom + pad;
                     };
                     overLeftNotice = hit(g_leftPillClientRect);
-                    overRightNotice = hit(g_rightPillClientRect);
                 }
             }
             auto settleNotice = [&](NotificationSnapshot& note, NotificationSnapshot& snapNote,
@@ -24566,8 +25146,19 @@ DWORD WINAPI RenderThreadProc(void*) {
                     snapNote.active = false;
                 }
             };
-            settleNotice(g_state.notification, snapshot.notification, overRightNotice);
+            settleNotice(g_state.notification, snapshot.notification, overLeftNotice);
             settleNotice(g_state.systemNotification, snapshot.systemNotification, overLeftNotice);
+            {
+                const bool capsOn = LockKeyOn(VK_CAPITAL);
+                const bool numOn = LockKeyOn(VK_NUMLOCK);
+                if (g_state.capsLock.capsOn != capsOn || g_state.capsLock.numOn != numOn) {
+                    g_state.capsLock.capsOn = capsOn;
+                    g_state.capsLock.numOn = numOn;
+                    g_layoutDirty = true;
+                }
+                snapshot.capsLock.capsOn = capsOn;
+                snapshot.capsLock.numOn = numOn;
+            }
             if (g_state.volume.active &&
                 (g_volumeDragging.load(std::memory_order_relaxed) ||
                  g_volumeHovering.load(std::memory_order_relaxed))) {
@@ -24581,10 +25172,8 @@ DWORD WINAPI RenderThreadProc(void*) {
                 g_state.brightness.active = false;
                 snapshot.brightness.active = false;
             }
-            if (g_state.capsLock.active && now >= g_state.capsLock.expiresAt) {
-                g_state.capsLock.active = false;
-                snapshot.capsLock.active = false;
-            }
+            snapshot.capsLock.capsOn = g_state.capsLock.capsOn;
+            snapshot.capsLock.numOn = g_state.capsLock.numOn;
             if (g_state.battery.active && now >= g_state.battery.expiresAt) {
                 g_state.battery.active = false;
                 snapshot.battery.active = false;
@@ -24672,9 +25261,14 @@ DWORD WINAPI RenderThreadProc(void*) {
         if (widthSpring.value <= 1.0f) {
             hover = false; // Client rectangles may still describe the last visible frame.
         }
-        dockHover = frame.unhideOnHover && (dockHover || widthSpring.value <= 1.0f) &&
+        dockHover = frame.unhideOnHover &&
+                    (dockHover || widthSpring.value <= 1.0f || hideRemnantLatched) &&
                     PtInRect(&dockRect, cursor) != FALSE;
         hover = hover || dockHover;
+        if (hideRemnantLatched && !frame.unhideOnHover) {
+            hover = false;
+            dockHover = false;
+        }
         if (g_trayDragOver.load(std::memory_order_relaxed)) {
             hover = true;
         }
@@ -24720,7 +25314,10 @@ DWORD WINAPI RenderThreadProc(void*) {
                 leftPill->systemNotice = slots.leftSystemNotice;
             }
             if (slots.hasRight) {
-                rightPill = ActivityForKind(IslandKind::Notification, frame);
+                rightPill = ActivityForKind(IslandKind::Status, frame);
+                const int statusCount = CountStatusIndicators(snapshot, frame);
+                rightPill->width = StatusPillWidth(statusCount) * frame.sizeScale;
+                rightPill->height = 36.0f * frame.sizeScale;
             }
         }
         if (primary.kind != previousPrimary) {
@@ -24742,7 +25339,8 @@ DWORD WINAPI RenderThreadProc(void*) {
             (snapshot.notification.messenger && snapshot.notification.active &&
              now < snapshot.notification.expiresAt) ||
             (snapshot.systemNotification.active && now < snapshot.systemNotification.expiresAt);
-        const bool sideAlert = leftPill.has_value() || rightPill.has_value();
+        const bool sideAlert = leftPill.has_value() ||
+                               (rightPill.has_value() && rightPill->kind != IslandKind::Status);
         bool isTransientAlert = sideAlert || primary.kind == IslandKind::Lookup ||
                                 notificationShowing || recentTrackChange;
         const double showUntil = g_hotkeyUnhideUntil.load();
@@ -24752,7 +25350,11 @@ DWORD WINAPI RenderThreadProc(void*) {
         if (gameMetricsPresent) {
             isHoverExpanded = false;
         }
+        const bool lyricsSurfaceOn = frame.collapsedLyrics || frame.lyrics || frame.mediaTabLyrics;
+        const bool karaokeHoldsIsland = frame.karaokeLyrics && lyricsSurfaceOn && frame.media &&
+                                        snapshot.media.available && snapshot.media.playing;
         const bool interacting = hover || isHoverExpanded || pinned || isTransientAlert ||
+                                 karaokeHoldsIsland ||
                                  g_islandDragging.load(std::memory_order_relaxed) || g_dragPending;
         const bool isHidden = idle.Update(now, frame.autoHideIdleSeconds, interacting, showUntil);
         if (now - lastFullscreenCheck > 0.5) {
@@ -24775,7 +25377,8 @@ DWORD WINAPI RenderThreadProc(void*) {
         }
         const bool micIndicatorActive = snapshot.system.micActive && frame.privacyDots && frame.privacyDotsMic;
         const bool camIndicatorActive = snapshot.system.cameraActive && frame.privacyDots && frame.privacyDotsCam;
-        const bool privacyActive = micIndicatorActive || camIndicatorActive;
+        const bool gpsIndicatorActive = snapshot.system.gpsActive && frame.gpsIndicator;
+        const bool privacyActive = micIndicatorActive || camIndicatorActive || gpsIndicatorActive;
         const int metricTabIdx = NormalizedTabIndex(frame);
         const bool onHardwareMonitorTab = (metricTabIdx == HardwareMonitorTabIndex(frame));
         const bool hwMonitorVisible = (primary.kind == IslandKind::Idle || primary.kind == IslandKind::Media) &&
@@ -24849,7 +25452,6 @@ DWORD WINAPI RenderThreadProc(void*) {
         }
         const float sizeScale = std::max(0.01f, frame.sizeScale);
         static SideNoticeGeomCache s_leftNoticeGeom;
-        static SideNoticeGeomCache s_rightNoticeGeom;
         const float monitorDpi = g_monitorDpiFactor.load(std::memory_order_relaxed);
         auto sideNoticeMetricsMatch = [&](const SideNoticeGeomCache& cache) {
             return cache.valid && std::fabs(cache.sizeScale - frame.sizeScale) < 0.001f &&
@@ -24896,22 +25498,27 @@ DWORD WINAPI RenderThreadProc(void*) {
         };
         const bool fullscreenSuppressed =
             isFullscreen && !g_fullscreenOverrideVisible.load(std::memory_order_relaxed);
-        if ((isHidden || fullscreenSuppressed) && !privacyActive && !pinned && !isHoverExpanded && !isTransientAlert) {
+        const bool hideFully = fullscreenSuppressed && !privacyActive && !pinned && !isHoverExpanded &&
+                               !isTransientAlert;
+        const bool hideToRemnant = isHidden && !fullscreenSuppressed && !privacyActive && !pinned &&
+                                   !isHoverExpanded && !isTransientAlert;
+        hideRemnantLatched = hideToRemnant;
+        if (hideFully) {
             primary.width = 0.0f;
             primary.height = 0.0f;
+            leftPill.reset();
+            rightPill.reset();
+        } else if (hideToRemnant) {
+            primary.width = HideRemnantLayout::kStripWidth * sizeScale;
+            primary.height = HideRemnantLayout::kStripHeight * sizeScale;
             leftPill.reset();
             rightPill.reset();
         }
         // Fit after hide clears so caches drop when the slot is empty (repeat ping remasures).
         if (leftPill && leftPill->kind == IslandKind::Notification) {
-            fitSideNotice(*leftPill, true, s_leftNoticeGeom);
+            fitSideNotice(*leftPill, leftPill->systemNotice, s_leftNoticeGeom);
         } else {
             s_leftNoticeGeom = {};
-        }
-        if (rightPill && rightPill->kind == IslandKind::Notification) {
-            fitSideNotice(*rightPill, false, s_rightNoticeGeom);
-        } else {
-            s_rightNoticeGeom = {};
         }
         // Springs track the center island only. Side pills are seam-anchored.
         float targetWidth = primary.width;
@@ -25048,9 +25655,13 @@ DWORD WINAPI RenderThreadProc(void*) {
         // Continuous frames only while content moves: playing (scrubber/karaoke) or
         // in-flight media UI anims. Paused+expanded/hover no longer spins at ~60 FPS.
         const bool mediaExpanded = mediaShown && (isHoverExpanded || pinned);
+        const bool collapsedLyricsLive =
+            mediaShown && !mediaExpanded && !isHidden &&
+            CollapsedLyricsActive(snapshot, frame) && snapshot.media.playing;
         const bool mediaAnimating =
-            mediaExpanded &&
-            (snapshot.media.playing || renderer.WantsContinuousMediaFrames());
+            (mediaExpanded &&
+             (snapshot.media.playing || renderer.WantsContinuousMediaFrames())) ||
+            collapsedLyricsLive;
         const auto isTransientPill = [](IslandKind kind) {
             return kind == IslandKind::BatteryLow || kind == IslandKind::Clipboard ||
                    kind == IslandKind::Notification || kind == IslandKind::CapsLock ||
@@ -25061,19 +25672,38 @@ DWORD WINAPI RenderThreadProc(void*) {
                    kind == IslandKind::DoNotDisturb;
         };
         const bool countdownBarsOn = frame.statusCountdownProgress;
+        const bool snowflakeRemnant =
+            hideRemnantLatched && frame.autoHideStyle == AutoHideStyle::Snowflake;
         const bool continuousAnimation =
-            mediaAnimating ||
+            mediaAnimating || renderer.HideSnowflakeBusy() ||
             (leftPill && (isTransientPill(leftPill->kind) ||
                           (countdownBarsOn && hasCountdownBar(leftPill->kind)))) ||
             (rightPill && isTransientPill(rightPill->kind));
+        if (snowflakeRemnant) {
+            static POINT s_lastSnowflakeCursor = {};
+            POINT snowCursor = {};
+            GetCursorPos(&snowCursor);
+            if (snowCursor.x != s_lastSnowflakeCursor.x || snowCursor.y != s_lastSnowflakeCursor.y ||
+                renderer.HideSnowflakeBusy()) {
+                needsRender = true;
+            }
+            s_lastSnowflakeCursor = snowCursor;
+        }
         if (continuousAnimation) {
             needsRender = true;
         }
-        if (snapshot.system.micActive || snapshot.system.cameraActive) {
-            // Privacy dots only need a gentle pulse, not a full refresh-rate spin.
+        if (snapshot.system.micActive || snapshot.system.cameraActive || snapshot.system.gpsActive) {
             static double s_lastPrivacyPaint = -1e9;
             if (now - s_lastPrivacyPaint >= 0.2) {
                 s_lastPrivacyPaint = now;
+                needsRender = true;
+            }
+        }
+        {
+            static int s_prevStatusCount = -1;
+            const int statusCount = CountStatusIndicators(snapshot, frame);
+            if (statusCount != s_prevStatusCount) {
+                s_prevStatusCount = statusCount;
                 needsRender = true;
             }
         }
@@ -25171,11 +25801,11 @@ DWORD WINAPI RenderThreadProc(void*) {
             }
             renderer.Render(snapshot, renderSettings, primary, leftPill, rightPill,
                             widthSpring.value, heightSpring.value, nudgeSpring.value,
-                            hover || holdExpansion, pinned, now);
+                            hover || holdExpansion, pinned, now, hideRemnantLatched);
         }
         const bool wantsAutoHiddenPark =
             !g_manuallyHidden.load() && !pinned && !isHoverExpanded && !isTransientAlert &&
-            !privacyActive && (isHidden || fullscreenSuppressed) &&
+            !privacyActive && fullscreenSuppressed &&
             widthSpring.value < 0.5f && heightSpring.value < 0.5f &&
             std::fabs(widthSpring.velocity) < 0.5f && std::fabs(heightSpring.velocity) < 0.5f;
         if (wantsAutoHiddenPark) {
@@ -25225,6 +25855,9 @@ DWORD WINAPI RenderThreadProc(void*) {
             // The transparent part of the dock does not receive WM_MOUSELEAVE.
             const bool overGap = dockHover || (holdExpansion && !hover);
             DWORD waitMs = overGap ? std::min<DWORD>(80, tune.idleWaitMs) : tune.idleWaitMs;
+            if (hideRemnantLatched && frame.autoHideStyle == AutoHideStyle::Snowflake) {
+                waitMs = std::min<DWORD>(waitMs, renderer.HideSnowflakeBusy() ? 16 : 50);
+            }
             const double deadline = idle.NextHide(frame.autoHideIdleSeconds, showUntil);
             if (!isHidden && deadline > 0.0) {
                 const double remaining = std::max(0.0, deadline - NowSeconds());

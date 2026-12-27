@@ -33,6 +33,9 @@ std::wstring ExePath() {
       path.resize(n);
       return path;
     }
+    if (path.size() >= 32768) {
+      return {};
+    }
     path.resize(path.size() * 2);
   }
 }
@@ -134,6 +137,19 @@ bool ReadRunCommand(std::wstring* command) {
     return false;
   }
   *command = value.data();
+  if (type == REG_EXPAND_SZ) {
+    const DWORD needed = ExpandEnvironmentStringsW(command->c_str(), nullptr, 0);
+    if (needed > 1) {
+      std::wstring expanded(needed, L'\0');
+      const DWORD written = ExpandEnvironmentStringsW(command->c_str(), expanded.data(), needed);
+      if (written > 0 && written <= needed) {
+        if (!expanded.empty() && expanded.back() == L'\0') {
+          expanded.pop_back();
+        }
+        *command = std::move(expanded);
+      }
+    }
+  }
   return true;
 }
 
@@ -159,6 +175,19 @@ bool ReadNamedRunCommand(const wchar_t* valueName, std::wstring* command) {
     return false;
   }
   *command = value.data();
+  if (type == REG_EXPAND_SZ) {
+    const DWORD needed = ExpandEnvironmentStringsW(command->c_str(), nullptr, 0);
+    if (needed > 1) {
+      std::wstring expanded(needed, L'\0');
+      const DWORD written = ExpandEnvironmentStringsW(command->c_str(), expanded.data(), needed);
+      if (written > 0 && written <= needed) {
+        if (!expanded.empty() && expanded.back() == L'\0') {
+          expanded.pop_back();
+        }
+        *command = std::move(expanded);
+      }
+    }
+  }
   return true;
 }
 

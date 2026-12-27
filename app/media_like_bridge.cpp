@@ -944,8 +944,9 @@ bool OpenListenSocket(int port, SOCKET* out) {
   if (sock == INVALID_SOCKET) {
     return false;
   }
-  BOOL reuse = TRUE;
-  setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
+  BOOL exclusive = TRUE;
+  setsockopt(sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive),
+             sizeof(exclusive));
   sockaddr_in addr{};
   addr.sin_family = AF_INET;
   addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -1035,6 +1036,24 @@ DWORD WINAPI BridgeThreadProc(LPVOID) {
   return 0;
 }
 
+bool ReapWorkerThread(HANDLE* thread, DWORD firstWaitMs, const wchar_t* name) {
+  if (!thread || !*thread) {
+    return true;
+  }
+  DWORD wait = WaitForSingleObject(*thread, firstWaitMs);
+  if (wait == WAIT_TIMEOUT) {
+    LUX_LOGE(L"%s: worker did not stop within %lu ms", name, firstWaitMs);
+    wait = WaitForSingleObject(*thread, firstWaitMs * 2);
+  }
+  if (wait != WAIT_OBJECT_0) {
+    LUX_LOGE(L"%s: worker still running after stop; leaving it so Start will not overlap", name);
+    return false;
+  }
+  CloseHandle(*thread);
+  *thread = nullptr;
+  return true;
+}
+
 void StopLocked() {
   DesktopRateStop();
   g_stop.store(true, std::memory_order_release);
@@ -1042,15 +1061,10 @@ void StopLocked() {
   if (listenSock != INVALID_SOCKET) {
     closesocket(listenSock);
   }
-  if (g_thread) {
-    const DWORD wait = WaitForSingleObject(g_thread, 3000);
-    if (wait == WAIT_TIMEOUT) {
-      LUX_LOGE(L"media-like-bridge: listener did not stop within 3000 ms");
-      return;
-    }
-    CloseHandle(g_thread);
-    g_thread = nullptr;
+  if (!ReapWorkerThread(&g_thread, 3000, L"media-like-bridge")) {
+    return;
   }
+  g_registry.Clear();
   if (g_wsaRefs.load() > 0) {
     WsaRelease();
   }
@@ -1060,10 +1074,16 @@ void StopLocked() {
 void StartLocked(int port) {
   DesktopRateStart();
   if (g_thread) {
-    return;
+    if (WaitForSingleObject(g_thread, 0) == WAIT_OBJECT_0) {
+      CloseHandle(g_thread);
+      g_thread = nullptr;
+    } else {
+      return;
+    }
   }
   WsaAcquire();
   if (g_wsaRefs.load() <= 0) {
+    DesktopRateStop();
     return;
   }
   g_port.store(port, std::memory_order_release);
@@ -1072,6 +1092,7 @@ void StartLocked(int port) {
   if (!g_thread) {
     LUX_LOGE(L"media-like-bridge: CreateThread failed (%lu)", GetLastError());
     WsaRelease();
+    DesktopRateStop();
   }
 }
 #endif
@@ -1504,6 +1525,12 @@ int TabRegistry::ExpireStale(uint64_t nowTick, uint64_t staleMs) {
   return static_cast<int>(before - tabs_.size());
 }
 
+void TabRegistry::Clear() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  tabs_.clear();
+  nextCommandId_ = 1;
+}
+
 int TabRegistry::size() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return static_cast<int>(tabs_.size());
@@ -1857,6 +1884,13 @@ bool MediaLikeBridgeSelfTest() {
   BRIDGE_CHECK(!registry.BestMatch(chromeAlpha, 2000 + 8001, 8000, &matched));
   BRIDGE_CHECK(registry.ExpireStale(2000 + 8001, 8000) == 3);
   BRIDGE_CHECK(registry.size() == 0);
+  registry.Upsert(MakeTab("alpha", BridgeSite::YouTube, "Alpha Song", "Ada", true,
+                          BridgeLikeState::None, true, 9000),
+                  9000);
+  BRIDGE_CHECK(registry.size() == 1);
+  registry.Clear();
+  BRIDGE_CHECK(registry.size() == 0);
+  BRIDGE_CHECK(!registry.BestMatch(chromeAlpha, 9000, 8000, &matched));
 
   registry.Upsert(MakeTab("alpha", BridgeSite::YouTube, "Alpha Song", "Ada", true,
                           BridgeLikeState::None, true, 5000),

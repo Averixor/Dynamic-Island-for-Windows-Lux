@@ -83,7 +83,7 @@ The expanded player’s Like and Dislike buttons follow the active SMTC source. 
 - **Мінімальна ОС:** Win10 **1809+** (SMTC + WCA); Win11 для acrylic backdrop.
 - **Runtime:** Release links `/MT` — no Visual C++ redistributable required for portable or installed builds.
 
-## Acceptance перед тегом (версія = `project(VERSION)` у `CMakeLists.txt`)
+## Acceptance перед тегом (версія = `project(VERSION)` у `CMakeLists.txt`, зараз **1.2.6**)
 
 ### Автоматичні (`app\build.bat`)
 
