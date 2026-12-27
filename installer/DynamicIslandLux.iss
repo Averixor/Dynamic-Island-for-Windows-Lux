@@ -3,7 +3,7 @@
 ; Same AppId across releases → reinstall updates in place (settings kept).
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.2.4"
+  #error "MyAppVersion must be supplied by scripts/make-installer.bat"
 #endif
 
 #define MyAppName "Dynamic Island for Windows Lux"

@@ -265,9 +265,9 @@ HELP = {
         "Язык интерфейса настроек и строк острова.",
     ),
     "General.PerformanceProfile": (
-        "Balance between visual quality and CPU/GPU cost.",
-        "Баланс між якістю картинки та навантаженням CPU/GPU.",
-        "Баланс между качеством картинки и нагрузкой CPU/GPU.",
+        "Balance visual quality and CPU/GPU cost. Balanced caps automatic refresh at 60 FPS, even on high-refresh monitors.",
+        "Баланс якості зображення та навантаження CPU/GPU. Збалансований профіль обмежує автоматичну частоту до 60 FPS навіть на швидких моніторах.",
+        "Баланс качества изображения и нагрузки CPU/GPU. Сбалансированный профиль ограничивает автоматическую частоту до 60 FPS даже на высокочастотных мониторах.",
     ),
     "General.LaunchAtStartup": (
         "Start Lux automatically when you sign in to Windows.",
@@ -451,14 +451,42 @@ def render_header(schema_keys: list[str]) -> str:
     return "\n".join(lines)
 
 
-import re
 
-keys = Path("app/settings_schema.h").read_text(encoding="utf-8")
-schema_keys = re.findall(r'\{L"([A-Za-z][A-Za-z0-9_.]*)"\s*,\s*SettingType::', keys)
-missing = [k for k in schema_keys if k not in HELP]
-if missing:
-    raise SystemExit("Missing help for: " + ", ".join(missing))
+def main() -> None:
+    import argparse
+    import re
 
-out = Path("app/settings_ui_help.inc.h")
-out.write_text(render_header(schema_keys), encoding="utf-8")
-print(f"Wrote {out} ({len(schema_keys)} keys)")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="Check without rewriting the generated header")
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[1]
+    keys = (root / "app/settings_schema.h").read_text(encoding="utf-8")
+    schema_keys = re.findall(r'\{L"([A-Za-z][A-Za-z0-9_.]*)"\s*,\s*SettingType::', keys)
+    if not schema_keys or len(set(schema_keys)) != len(schema_keys):
+        raise SystemExit("Missing or duplicate schema keys")
+    missing = [k for k in schema_keys if k not in HELP or len(HELP[k]) != 3
+               or not all(text.strip() for text in HELP[k])]
+    if missing:
+        raise SystemExit("Missing EN/UK/RU help for: " + ", ".join(missing))
+
+    loc = (root / "app/settings_ui_loc.h").read_text(encoding="utf-8")
+    labels = loc.split("inline const wchar_t* SettingLabel(", 1)[1].split(
+        "inline const wchar_t* BackdropLabel(", 1)[0]
+    labelled = set(re.findall(r'wcscmp\(key,\s*L"([^"]+)"\)', labels))
+    missing = set(schema_keys) - labelled
+    if missing:
+        raise SystemExit("Missing label for: " + ", ".join(sorted(missing)))
+
+    out = root / "app/settings_ui_help.inc.h"
+    expected = render_header(schema_keys)
+    if args.check:
+        if out.read_text(encoding="utf-8") != expected:
+            raise SystemExit("Generated help is stale; run scripts/_gen_setting_help.py")
+        print(f"OK: schema labels and generated help ({len(schema_keys)} keys)")
+    else:
+        out.write_text(expected, encoding="utf-8")
+        print(f"Wrote {out} ({len(schema_keys)} keys)")
+
+
+if __name__ == "__main__":
+    main()

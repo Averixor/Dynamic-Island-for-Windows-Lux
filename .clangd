@@ -19,7 +19,6 @@ CompileFlags:
     - -D_HAS_NODISCARD=1
     - '-D_NODISCARD=[[nodiscard]]'
     - -Iapp
-    - -I.clangd-support
   Compiler: clang++
 
 Diagnostics:
@@ -52,7 +51,6 @@ CompileFlags:
     - -D_HAS_NODISCARD=1
     - '-D_NODISCARD=[[nodiscard]]'
     - -Iapp
-    - -I.clangd-support
 Diagnostics:
   Suppress: "*"
 
@@ -81,22 +79,3 @@ CompileFlags:
     - -D_HAS_NODISCARD=1
     - '-D_NODISCARD=[[nodiscard]]'
     - -Iapp
-    - -I.clangd-support
-
----
-# yaml-language-server: $schema=./.vscode/clangd.schema.json
-# Extensionless STL-style shims (e.g. experimental/coroutine).
-If:
-  PathMatch: .*clangd-support.*
-CompileFlags:
-  CompilationDatabase: None
-  Compiler: clang++
-  Add:
-    - -xc++-header
-    - --target=x86_64-pc-windows-msvc
-    - -std=c++20
-    - -fms-compatibility
-    - -fms-extensions
-    - -D_HAS_NODISCARD=1
-    - '-D_NODISCARD=[[nodiscard]]'
-    - -I.clangd-support

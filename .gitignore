@@ -1,4 +1,8 @@
 # Build trees
+bin/
+obj/
+build_output/
+*.csproj
 /build/
 /out/
 /cmake-build-*/
@@ -37,6 +41,7 @@ ipch/
 # Generated resources (CMake configure_file → build dir)
 **/version.gen.rc
 **/resources.gen.rc
+**/settings_read_keys.gen.h
 
 # Local editor overrides (shared .vscode/settings.json is tracked)
 *.code-workspace

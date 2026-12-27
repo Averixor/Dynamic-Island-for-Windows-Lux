@@ -7,8 +7,7 @@
 #include <cstddef>
 
 #ifndef LUX_APP_VERSION_STR
-// Fallback when not compiling via CMake (CMake overrides with project VERSION).
-#define LUX_APP_VERSION_STR "1.2.4"
+#error LUX_APP_VERSION_STR must be supplied by CMake project(VERSION)
 #endif
 #define LUX_WIDEN_HELPER(x) L##x
 #define LUX_WIDEN(x) LUX_WIDEN_HELPER(x)
